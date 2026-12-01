@@ -1127,6 +1127,44 @@ export const ApiGateway = {
   },
 
   /**
+   * Retry tests that already ran (`POST /uploads/retryTest`). Give a
+   * `resultId` to retry that one result (the answer carries the new result's
+   * `id`), or an `uploadId` to retry every failed test in the upload (the
+   * answer carries `retriedCount`). A retry is a new, billed run. It is not
+   * safe to send twice, so this makes one attempt and never retries itself.
+   */
+  async retryTest(
+    baseUrl: string,
+    auth: AuthContext,
+    body: components['schemas']['IRetryTestArgs'],
+  ) {
+    const url = `${baseUrl}/uploads/retryTest`;
+    try {
+      const res = await fetch(url, {
+        body: JSON.stringify(body),
+        headers: {
+          'content-type': 'application/json',
+          ...auth.headers,
+        },
+        method: 'POST',
+      });
+      if (!res.ok) {
+        await this.handleApiError(res, 'Failed to retry');
+      }
+
+      return await parseJsonResponse<
+        paths['/uploads/retryTest']['post']['responses']['201']['content']['application/json']
+      >(res, 'Failed to retry');
+    } catch (error) {
+      if (error instanceof TypeError && error.message === 'fetch failed') {
+        throw this.enhanceFetchError(error, url);
+      }
+
+      throw error;
+    }
+  },
+
+  /**
    * How long one submit attempt may take (dcd#1617 follow-up). A submit
    * normally answers in a second or two; one held by a Supabase stall is
    * abandoned and re-sent by `submitWithRetry`, which is safe because the API
