@@ -7,7 +7,7 @@
  * - `--result-id <id>` retries exactly one result.
  *
  * A retry runs in the same upload as the original test, so `dcd status
- * --upload-id` follows it. Each retried test is a new, billed run.
+ * --upload-id` follows it. Retries are free: the API charges nothing for them.
  */
 import { defineCommand } from 'citty';
 import * as path from 'node:path';
@@ -163,7 +163,7 @@ function render(retried: RetriedTest[], uploadId: string | undefined): string[] 
 export const retryCommand = defineCommand({
   meta: {
     name: 'retry',
-    description: 'Run failed tests again, from an upload or by result id (each retry is a billed run)',
+    description: 'Run failed tests again, from an upload or by result id (retries are free)',
   },
   args: {
     ...apiFlags,
@@ -266,8 +266,8 @@ async function retryMain({
     const { results } = await ApiGateway.getResultsForUpload(apiUrl, auth, uploadId as string);
     const failed = failedAttemptsOfFlow(results ?? [], flow, uploadId as string);
 
-    // One at a time: each is a new billed run, so stop at the first refusal
-    // rather than fire the rest, and say what did go through.
+    // One at a time: each starts a new run on a device, so stop at the first
+    // refusal rather than fire the rest, and say what did go through.
     retried = [];
     for (const row of failed) {
       try {

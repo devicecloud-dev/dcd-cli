@@ -1130,8 +1130,9 @@ export const ApiGateway = {
    * Retry tests that already ran (`POST /uploads/retryTest`). Give a
    * `resultId` to retry that one result (the answer carries the new result's
    * `id`), or an `uploadId` to retry every failed test in the upload (the
-   * answer carries `retriedCount`). A retry is a new, billed run. It is not
-   * safe to send twice, so this makes one attempt and never retries itself.
+   * answer carries `retriedCount`). The API charges nothing for a retry, but
+   * each one starts a new run on a device, so sending the request twice would
+   * run the test twice. This makes one attempt and never retries itself.
    */
   async retryTest(
     baseUrl: string,
