@@ -11,6 +11,7 @@ import { liveCommand } from './commands/live.js';
 import { loginCommand } from './commands/login.js';
 import { logoutCommand } from './commands/logout.js';
 import { mcpCommand } from './commands/mcp.js';
+import { retryCommand } from './commands/retry.js';
 import { settingsCommand } from './commands/settings.js';
 import { statusCommand } from './commands/status.js';
 import { switchOrgCommand } from './commands/switch-org.js';
@@ -37,6 +38,7 @@ const main = defineCommand({
     upload: uploadCommand,
     list: listCommand,
     status: statusCommand,
+    retry: retryCommand,
     settings: settingsCommand,
     artifacts: artifactsCommand,
     device: deviceCommand,
