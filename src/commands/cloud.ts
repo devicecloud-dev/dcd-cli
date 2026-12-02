@@ -60,6 +60,7 @@ import {
 import { platformFromAppFile, renderNotices } from '../services/notices.service.js';
 import { resolveApiUrl } from '../utils/config-store.js';
 import { downloadExpoUrl, extractTarGz, findAppBundle, isUrl } from '../utils/expo.js';
+import { optionsSummaryFields } from '../utils/options-summary.js';
 import {
   colors,
   formatId,
@@ -702,40 +703,23 @@ export const cloudCommand = defineCommand({
         }
       }
 
-      const flagLogs: string[] = [];
-      // app-url carries a signed (bearer-style) download URL — treat as secret.
-      const sensitiveFlags = new Set([
-        'api-key',
-        'apiKey',
-        'moropo-v1-api-key',
-        'app-url',
-        'appUrl',
-      ]);
-      // Only log canonical flag keys (skip citty-populated alias duplicates like apiURL/apiUrl).
-      const canonicalFlagKeys = new Set(Object.keys(allFlags));
-      // Repeatable flags are recovered from rawArgs (args.* only holds the last
-      // occurrence), so echo the fully-collected values rather than args.*.
-      const repeatableDisplay: Record<string, string[]> = {
-        env,
-        metadata,
-        'include-tags': includeTags,
-        'exclude-tags': excludeTags,
-        'exclude-flows': excludeFlows,
-        'ios-device-matrix': iosMatrixFlags,
-        'android-device-matrix': androidMatrixFlags,
-      };
-      for (const [k, v] of Object.entries(args)) {
-        if (!canonicalFlagKeys.has(k)) continue;
-        if (k in repeatableDisplay) continue;
-        if (v === undefined || v === null || v === false) continue;
-        const asString = String(v);
-        if (asString.length > 0 && !sensitiveFlags.has(k)) {
-          flagLogs.push(`${k}: ${asString}`);
-        }
-      }
-      for (const [k, values] of Object.entries(repeatableDisplay)) {
-        if (values.length > 0) flagLogs.push(`${k}: ${values.join(', ')}`);
-      }
+      // Credentials are left out and --env values masked (options-summary.ts).
+      const optionRows = optionsSummaryFields({
+        args,
+        // Skips citty's alias duplicates (apiURL/apiUrl).
+        canonicalKeys: new Set(Object.keys(allFlags)),
+        // Repeatable flags are recovered from rawArgs (args.* only holds the
+        // last occurrence), so show the fully-collected values.
+        repeatable: {
+          env,
+          metadata,
+          'include-tags': includeTags,
+          'exclude-tags': excludeTags,
+          'exclude-flows': excludeFlows,
+          'ios-device-matrix': iosMatrixFlags,
+          'android-device-matrix': androidMatrixFlags,
+        },
+      });
 
       const overridesEntries = Object.entries(flowOverrides);
       const hasOverrides = overridesEntries.some(
@@ -747,14 +731,13 @@ export const cloudCommand = defineCommand({
         ['app', colors.highlight(appBinaryId || finalAppFile || '')],
       ]);
 
-      if (flagLogs.length > 0) {
+      if (optionRows.length > 0) {
         submitRows.push('', colors.bold('Options'));
         submitRows.push(
           ...ui.fields(
-            flagLogs.map((flagLog) => {
-              const [key, ...valueParts] = flagLog.split(': ');
-              return [key, colors.highlight(valueParts.join(': '))] as Field;
-            }),
+            optionRows.map(
+              ([key, value]) => [key, colors.highlight(value)] as Field,
+            ),
           ),
         );
       }
