@@ -37,13 +37,17 @@ export function getCliVersion(): string {
 }
 
 export type InstallMethod = 'binary' | 'npm';
+export type CliRuntime = 'bun' | 'node';
 
 // The Bun runtime sets process.versions.bun; bun-compiled standalone binaries
-// inherit this. Node-run installs (npm/pnpm/npx/tsx) don't expose it.
+// inherit this. Node-run installs (npm/pnpm/npx/tsx) don't expose it. Sent to
+// the API as `x-dcd-cli-runtime`, so a bug in one build can be counted.
+export function getRuntime(versions: object = process.versions): CliRuntime {
+  return typeof (versions as { bun?: unknown }).bun === 'string' ? 'bun' : 'node';
+}
+
 export function getInstallMethod(): InstallMethod {
-  return typeof (process.versions as { bun?: string }).bun === 'string'
-    ? 'binary'
-    : 'npm';
+  return getRuntime() === 'bun' ? 'binary' : 'npm';
 }
 
 export function getUpgradeCommand(): string {

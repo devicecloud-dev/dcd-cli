@@ -19,7 +19,7 @@ import { telemetry } from '../services/telemetry.service.js';
 import type { AuthContext } from '../types/domain/auth.types.js';
 
 import { detectCiContext } from './ci.js';
-import { CliError, getCliVersion } from './cli.js';
+import { CliError, getCliVersion, getRuntime } from './cli.js';
 import {
   StoredConfig,
   StoredSession,
@@ -63,12 +63,15 @@ export function apiKeyOverride(
 /**
  * Who is calling, sent with every request next to the credential: the API
  * targets notices by it and records it on each upload and binary.
+ * The runtime tells the standalone binary (`bun`) from the npm package
+ * (`node`) at the same version.
  * The CI headers are sent only when a DCD wrapper forwarded them or the
  * provider could be inferred.
  */
 function clientHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'x-dcd-cli-version': getCliVersion(),
+    'x-dcd-cli-runtime': getRuntime(),
   };
   const ci = detectCiContext();
   if (ci.provider) headers['x-dcd-ci-provider'] = ci.provider;

@@ -16,7 +16,7 @@
  * Importing this module has no side effects; it does not start the CLI.
  */
 import { uploadLocalApp } from '../utils/app-upload.js';
-import { getCliVersion } from '../utils/cli.js';
+import { getCliVersion, getRuntime } from '../utils/cli.js';
 
 import {
   createProvider,
@@ -50,6 +50,7 @@ export function deviceCloud(
           headers: {
             'x-app-api-key': apiKey,
             'x-dcd-cli-version': getCliVersion(),
+            'x-dcd-cli-runtime': getRuntime(),
           },
           mode: 'apiKey',
         },
@@ -57,6 +58,7 @@ export function deviceCloud(
         log,
         showProgress: false,
       }),
+    runtime: getRuntime(),
     version: getCliVersion(),
   });
 }

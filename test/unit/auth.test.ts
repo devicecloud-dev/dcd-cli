@@ -290,7 +290,7 @@ describe('resolveAuth client identity headers', () => {
     process.env = { ...ORIGINAL_ENV };
   });
 
-  it('sends the CLI version on the --api-key, env and session paths', async () => {
+  it('sends the CLI version and runtime on the --api-key, env and session paths', async () => {
     await withTempConfigDir(async () => {
       writeConfig({
         version: 1,
@@ -314,6 +314,8 @@ describe('resolveAuth client identity headers', () => {
 
       for (const auth of [flag, env, session]) {
         expect(auth.headers['x-dcd-cli-version']).to.equal(cliVersion);
+        // The suite runs under Node, so this is the npm package's value.
+        expect(auth.headers['x-dcd-cli-runtime']).to.equal('node');
         expect(auth.headers).to.not.have.property('x-dcd-ci-provider');
         expect(auth.headers).to.not.have.property('x-dcd-ci-wrapper-version');
       }
