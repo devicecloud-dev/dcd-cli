@@ -305,6 +305,7 @@ export function sessionFields(session: DeviceSession): Field[] {
     ['platform', session.platform],
   ];
   if (session.model) fields.push(['model', printable(session.model, { oneLine: true })]);
+  if (session.locale) fields.push(['locale', printable(session.locale, { oneLine: true })]);
   if (session.client_label) fields.push(['client', printable(session.client_label, { oneLine: true })]);
   if (session.started_by) fields.push(['started', startedByLabel(session.started_by)]);
   if (session.queue) {
