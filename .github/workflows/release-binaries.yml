@@ -75,7 +75,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.0
+        uses: pnpm/action-setup@v6.1.1
         with:
           run_install: false
 
@@ -139,7 +139,7 @@ jobs:
         with:
           node-version: '24.x'
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: dist-bin
@@ -173,12 +173,12 @@ jobs:
         with:
           bun-version-file: .bun-version
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: dist-bin
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: signature
           path: dist-bin
@@ -196,12 +196,12 @@ jobs:
     permissions:
       contents: write  # Required to upload release assets
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: dist-bin
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: signature
           path: dist-bin
