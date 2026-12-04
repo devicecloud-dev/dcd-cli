@@ -18,6 +18,40 @@ $ dcd upgrade                                   # binary install
 | Latest `5.x`   | :white_check_mark: |
 | Older majors   | :x:                |
 
+## Verifying downloads
+
+Every standalone release from 5.17.0 on publishes `SHA256SUMS.sig` next to its
+binaries and `SHA256SUMS`. It holds two signatures, ECDSA P-256 and ML-DSA-65
+(FIPS 204), over this message:
+
+```
+dcd-cli-release/v1
+version=<the version, without a leading v>
+sha256sums=<the SHA-256 of SHA256SUMS, lowercase hex>
+```
+
+- `dcd upgrade` checks both signatures against the public keys built into the
+  binary before it trusts any checksum, and refuses a release that fails.
+- `install.sh` checks the P-256 signature with `openssl`, and `install.ps1`
+  with .NET. If they can't check it (no `openssl`, or a release from before
+  5.17.0) they say so and fall back to the SHA-256 check. Set
+  `DCD_REQUIRE_SIGNATURE=1` to make them refuse instead.
+
+The public keys are in [`release-keys/`](release-keys/): `stable-*` keys sign
+releases, and `beta-*` keys sign prereleases only. To check a download by hand:
+
+```sh
+v=5.17.0
+curl -fsSL -O "https://get.devicecloud.dev/download/$v/SHA256SUMS" \
+           -O "https://get.devicecloud.dev/download/$v/SHA256SUMS.sig" \
+           -O "https://raw.githubusercontent.com/devicecloud-dev/dcd-cli/production/release-keys/stable-p256-a.pem"
+printf 'dcd-cli-release/v1\nversion=%s\nsha256sums=%s\n' "$v" \
+  "$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)" > message
+grep '^ecdsa-p256-sha256 stable-p256-a ' SHA256SUMS.sig | cut -d' ' -f3 | openssl base64 -d -A > signature
+openssl dgst -sha256 -verify stable-p256-a.pem -signature signature message   # Verified OK
+grep '  dcd-darwin-arm64$' SHA256SUMS | shasum -a 256 -c                       # your binary
+```
+
 ## Reporting a Vulnerability
 
 **Please do not open a public GitHub issue, pull request, or Discord message for

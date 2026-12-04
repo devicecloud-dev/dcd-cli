@@ -2,9 +2,21 @@ name: Publish standalone binaries
 
 # Invoked by release-please.yml (the Release workflow) after it creates the
 # GitHub Release, so a single release produces both the npm package and the
-# standalone binaries. The infra Railway proxy (`get.devicecloud.dev`) reads
-# from the GitHub Releases API at runtime, so no separate manifest deploy is
-# needed.
+# standalone binaries. get.devicecloud.dev redirects downloads to these release
+# assets, so no separate manifest deploy is needed.
+#
+# Every release is signed: SHA256SUMS.sig carries an ECDSA P-256 and an
+# ML-DSA-65 signature over SHA256SUMS (format: src/utils/release-signature.ts).
+# The jobs are split so the signing keys never share a job with a write token,
+# a package install or a non-GitHub action:
+#
+#   build   compile the binaries and SHA256SUMS                      no secrets
+#   sign    sign SHA256SUMS                  `cli-release-signing` environment
+#   verify  check the signature and every hash, as `dcd upgrade` would
+#   upload  attach the assets to the release                    contents: write
+#
+# The `cli-release-signing` environment admits only the `production` branch, so
+# a run from any other ref stops at `sign` and uploads nothing.
 on:
   workflow_call:
     inputs:
@@ -19,13 +31,48 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 jobs:
-  build-binaries:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write  # Required to upload release assets
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Tags, to check the release tag points at the commit being built.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only this commit's own version, from this commit: binaries signed as
+      # one version but built from another commit would be a valid-looking
+      # release of the wrong code.
+      - name: Check the release tag matches this commit
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="${INPUT_TAG:-v${version}}"
+          if [ "$tag" != "v${version}" ]; then
+            echo "::error::Tag ${tag} is not this commit's version (package.json says ${version})."
+            exit 1
+          fi
+          case "$version" in
+            *-*) echo "::error::${version} is a prerelease; betas are published by release-beta.yml."; exit 1 ;;
+          esac
+          tag_commit=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}") \
+            || { echo "::error::Tag ${tag} does not exist."; exit 1; }
+          if [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag ${tag} points at ${tag_commit}, not at ${GITHUB_SHA}."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6.1.0
@@ -50,21 +97,125 @@ jobs:
       - name: Build binaries for all platforms
         run: node scripts/build-binaries.mjs
 
-      - name: Resolve release tag
-        id: tag
+      - name: Check the binary reports the release version
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          if [ -n "${{ inputs.tag_name }}" ]; then
-            echo "name=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
-          else
-            VERSION=$(node -p "require('./package.json').version")
-            echo "name=v${VERSION}" >> "$GITHUB_OUTPUT"
+          reported=$(./dist-bin/dcd-linux-x64 --version)
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::dcd-linux-x64 --version says '${reported}', expected '${VERSION}'."
+            exit 1
           fi
 
-      # Glob rather than a hand-listed set: build-binaries.mjs rm -rf's dist-bin
-      # and then writes exactly the five binaries plus SHA256SUMS, so the
-      # directory IS the asset list. release-beta.yml uploads the same way.
-      - name: Upload binaries to GitHub Release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin/
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: cli-release-signing
+    steps:
+      # The environment's branch policy already holds this; say so plainly if
+      # the policy is ever loosened.
+      - name: Only production signs stable releases
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/production ]; then
+            echo "::error::Stable releases are signed from production only (this run is on ${GITHUB_REF})."
+            exit 1
+          fi
+
+      # For scripts/sign-release.mjs and the public keys in release-keys/.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Node 24 for ML-DSA in node:crypto. sign-release.mjs uses built-ins only,
+      # so nothing is installed into this job.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - name: Sign SHA256SUMS
+        env:
+          CLI_SIGNING_KEY_P256: ${{ secrets.CLI_SIGNING_KEY_P256 }}
+          CLI_SIGNING_KEY_MLDSA65: ${{ secrets.CLI_SIGNING_KEY_MLDSA65 }}
+          CLI_SIGNING_KEY_ID_P256: ${{ vars.CLI_SIGNING_KEY_ID_P256 }}
+          CLI_SIGNING_KEY_ID_MLDSA65: ${{ vars.CLI_SIGNING_KEY_ID_MLDSA65 }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node scripts/sign-release.mjs --version "$VERSION" --channel stable --dir dist-bin
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signature
+          path: dist-bin/SHA256SUMS.sig
+          if-no-files-found: error
+          overwrite: true
+
+  verify:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: signature
+          path: dist-bin
+
+      # The keys built into the CLI, on the Bun the binaries embed: if this
+      # passes, `dcd upgrade` on these binaries accepts this release.
+      - name: Verify the signature and every hash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bun scripts/verify-release.ts "$VERSION" dist-bin
+
+  upload:
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # Required to upload release assets
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: signature
+          path: dist-bin
+
+      # Binaries first, then the signature, then SHA256SUMS: a client that
+      # finds SHA256SUMS finds everything it checks against it.
+      - name: Upload the assets to the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.name }}
-        run: gh release upload "$TAG" dist-bin/* --clobber
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob
+          gh release upload "$TAG" dist-bin/!(SHA256SUMS|SHA256SUMS.sig) --clobber
+          gh release upload "$TAG" dist-bin/SHA256SUMS.sig --clobber
+          gh release upload "$TAG" dist-bin/SHA256SUMS --clobber
