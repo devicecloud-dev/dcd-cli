@@ -82,9 +82,15 @@ describe('install.ps1 release signature check', function () {
 
   async function install(shell: string, env: Record<string, string> = {}): Promise<Run> {
     const installDir = fs.mkdtempSync(path.join(work, 'bin-'));
+    // Each shell builds its own PSModulePath, as in a fresh session. One
+    // inherited from a PowerShell 7 parent (the CI step) points Windows
+    // PowerShell 5.1 at PowerShell 7's modules, and Get-FileHash fails to load.
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'),
+    );
     const child = spawn(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
       env: {
-        ...process.env,
+        ...inherited,
         DCD_BETA: '',
         DCD_DOWNLOAD_BASE: server.url,
         DCD_INSTALL_DIR: installDir,
