@@ -3,9 +3,13 @@
  *
  * Only meaningful for the bun-compiled binary install. npm-installed users
  * are redirected to `npm install -g`. Fetches the latest version from the
- * release manifest, downloads the matching binary, verifies its SHA256
- * against the published SHA256SUMS, then atomically renames over the running
- * executable (the old inode stays alive until the process exits).
+ * release manifest, then the release's SHA256SUMS and SHA256SUMS.sig, and
+ * checks the signature against the release keys built into this binary
+ * (src/config/release-keys.ts) before trusting any checksum in it. Only then
+ * does it download the matching binary, compare its SHA-256 with the signed
+ * list, and atomically rename it over the running executable (the old inode
+ * stays alive until the process exits). The download host is not trusted: a
+ * mirror set with DCD_DOWNLOAD_BASE works as long as it serves the same files.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -20,14 +24,23 @@ import { pipeline } from 'node:stream/promises';
 
 import { defineCommand } from 'citty';
 
+import type { ReleaseKey, ReleaseSignatureAlg } from '../config/release-keys.js';
 import { jsonFlag } from '../config/flags/output.flags.js';
-import { VersionService } from '../services/version.service.js';
+import { type ReleaseChannel, VersionService } from '../services/version.service.js';
 import {
   CliError,
   getCliVersion,
   getInstallMethod,
   logger,
 } from '../utils/cli.js';
+import {
+  RELEASE_METADATA_MAX_BYTES,
+  RELEASE_VERSION_RE,
+  SIGNATURE_FILE_NAME,
+  isPrerelease,
+  parseSums,
+  verifyReleaseSignature,
+} from '../utils/release-signature.js';
 import { colors } from '../utils/styling.js';
 import { ui } from '../utils/ui.js';
 
@@ -87,7 +100,7 @@ export const upgradeCommand = defineCommand({
       return;
     }
 
-    const latest = result.version;
+    const latest = resolveUpgradeVersion(result.version, result.channel);
     if (!versionService.isOutdated(current, latest)) {
       if (json) {
         logger.json({ status: 'UP_TO_DATE', current, latest, channel: result.channel });
@@ -121,45 +134,146 @@ export const upgradeCommand = defineCommand({
     }
 
     const base = process.env.DCD_DOWNLOAD_BASE ?? DEFAULT_DOWNLOAD_BASE;
-    const binaryUrl = `${base}/download/${latest}/${asset}`;
-    const sumsUrl = `${base}/download/${latest}/SHA256SUMS`;
+    const execPath = process.execPath;
 
     out(ui.info(`Upgrading ${colors.highlight(current)} → ${colors.highlight(latest)}`));
-    out(ui.note(`  ${binaryUrl}`));
+    out(ui.note(`  ${base}/download/${latest}/${asset}`));
 
-    const execPath = process.execPath;
-    const tmpPath = `${execPath}.new`;
-
+    let installed: InstallReleaseResult;
     try {
-      await downloadToFile(binaryUrl, tmpPath);
-      const expected = await fetchExpectedChecksum(sumsUrl, asset);
-      const actual = await sha256File(tmpPath);
-      if (expected !== actual) {
-        throw new Error(
-          `Checksum mismatch for ${asset}: expected ${expected}, got ${actual}`,
-        );
-      }
-      chmodSync(tmpPath, 0o755);
-      // rename is atomic on the same filesystem; on POSIX the running process
-      // keeps the old inode open until exit, so this is safe to do mid-run.
-      renameSync(tmpPath, execPath);
+      installed = await installRelease({ asset, base, destination: execPath, version: latest });
     } catch (e) {
-      safeUnlink(tmpPath);
       throw new CliError(
         `Upgrade failed: ${(e as Error).message}. The existing binary at ${execPath} was not modified.`,
       );
     }
 
     if (json) {
-      logger.json({ status: 'UPGRADED', current, latest, channel: result.channel });
+      logger.json({
+        status: 'UPGRADED',
+        current,
+        latest,
+        channel: result.channel,
+        signature: { keyIds: installed.keyIds },
+      });
       return;
     }
+    out(ui.note(`  Signature verified (${installed.keyIds.join(', ')})`));
     logger.log(ui.success(`Upgraded to ${colors.highlight(latest)}`));
   },
 });
 
-async function downloadToFile(url: string, dest: string): Promise<void> {
-  const res = await fetch(url, { redirect: 'follow' });
+/**
+ * Normalises the manifest's version (no leading `v`) and refuses anything that
+ * isn't a release version, or a prerelease offered on the stable channel.
+ */
+export function resolveUpgradeVersion(version: string, channel: ReleaseChannel): string {
+  const normalised = version.replace(/^v/, '');
+  if (!RELEASE_VERSION_RE.test(normalised)) {
+    throw new CliError(`The update manifest returned an invalid version ('${version}').`);
+  }
+  if (channel === 'stable' && isPrerelease(normalised)) {
+    throw new CliError(
+      `The update manifest offered prerelease ${normalised} on the stable channel. Not upgrading.`,
+    );
+  }
+  return normalised;
+}
+
+export interface InstallReleaseOptions {
+  asset: string;
+  base: string;
+  /** The file to replace, normally process.execPath. */
+  destination: string;
+  fetchImpl?: typeof fetch;
+  /** Overrides for tests; production uses the keys built into this binary. */
+  keys?: Readonly<Record<string, ReleaseKey>>;
+  requiredAlgs?: readonly ReleaseSignatureAlg[];
+  /** Without a leading `v`. */
+  version: string;
+}
+
+export interface InstallReleaseResult {
+  keyIds: string[];
+}
+
+/**
+ * Downloads `asset` of release `version` from `base` and replaces
+ * `destination` with it, only after the release signature and the binary's
+ * SHA-256 both check out. Throws with a user-facing message otherwise, and
+ * leaves `destination` untouched.
+ */
+export async function installRelease(options: InstallReleaseOptions): Promise<InstallReleaseResult> {
+  const { asset, base, destination, version } = options;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const releaseUrl = `${base}/download/${version}`;
+  const notPublished = (file: string) =>
+    new Error(
+      `release ${version} has no ${file} yet, so it may still be publishing. Try again in a few minutes`,
+    );
+
+  const sums = await fetchSmall(`${releaseUrl}/SHA256SUMS`, fetchImpl);
+  if (!sums) throw notPublished('SHA256SUMS');
+  const sigFile = await fetchSmall(`${releaseUrl}/${SIGNATURE_FILE_NAME}`, fetchImpl);
+  if (!sigFile) throw notPublished(SIGNATURE_FILE_NAME);
+
+  const verified = verifyReleaseSignature({
+    keys: options.keys,
+    requiredAlgs: options.requiredAlgs,
+    sigFile,
+    sums,
+    version,
+  });
+  if (!verified.ok) {
+    throw new Error(`release ${version} failed its signature check (${verified.reason}), so it was not installed`);
+  }
+
+  const expected = parseSums(sums).find((entry) => entry.asset === asset)?.sha256;
+  if (!expected) throw new Error(`SHA256SUMS has no entry for ${asset}`);
+
+  const tmpPath = `${destination}.new`;
+  try {
+    await downloadToFile(`${releaseUrl}/${asset}`, tmpPath, fetchImpl);
+    const actual = await sha256File(tmpPath);
+    if (expected !== actual) {
+      throw new Error(`Checksum mismatch for ${asset}: expected ${expected}, got ${actual}`);
+    }
+    chmodSync(tmpPath, 0o755);
+    // rename is atomic on the same filesystem; on POSIX the running process
+    // keeps the old inode open until exit, so this is safe to do mid-run.
+    renameSync(tmpPath, destination);
+  } catch (e) {
+    safeUnlink(tmpPath);
+    throw e;
+  }
+  return { keyIds: verified.keyIds };
+}
+
+/** Fetches a small release file. Returns null on 404; throws on anything else that isn't a 2xx. */
+async function fetchSmall(url: string, fetchImpl: typeof fetch): Promise<null | Uint8Array> {
+  const res = await fetchImpl(url, { redirect: 'follow' });
+  if (res.status === 404) return null;
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} fetching ${url}`);
+  const tooBig = () => new Error(`${url} is larger than ${RELEASE_METADATA_MAX_BYTES} bytes`);
+  if (Number(res.headers.get('content-length') ?? 0) > RELEASE_METADATA_MAX_BYTES) throw tooBig();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > RELEASE_METADATA_MAX_BYTES) {
+      await reader.cancel();
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function downloadToFile(url: string, dest: string, fetchImpl: typeof fetch): Promise<void> {
+  const res = await fetchImpl(url, { redirect: 'follow' });
   if (!res.ok || !res.body) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }
@@ -168,20 +282,6 @@ async function downloadToFile(url: string, dest: string): Promise<void> {
     Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
     createWriteStream(dest),
   );
-}
-
-async function fetchExpectedChecksum(
-  sumsUrl: string,
-  asset: string,
-): Promise<string> {
-  const res = await fetch(sumsUrl, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${sumsUrl}`);
-  const body = await res.text();
-  for (const line of body.split('\n')) {
-    const match = line.match(/^([a-f0-9]{64})\s+(.+)$/);
-    if (match && match[2].trim() === asset) return match[1];
-  }
-  throw new Error(`SHA256SUMS has no entry for ${asset}`);
 }
 
 async function sha256File(path: string): Promise<string> {

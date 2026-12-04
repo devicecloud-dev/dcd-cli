@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "dcd 9.9.0 (test fixture, dcd-darwin-x64)"

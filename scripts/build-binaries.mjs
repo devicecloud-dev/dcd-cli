@@ -2,7 +2,9 @@
 /**
  * Cross-compile the CLI to single-file binaries for all published platforms
  * using `bun build --compile`. Writes outputs to dist-bin/ and a SHA256SUMS
- * manifest used by `dcd upgrade` to verify downloads.
+ * manifest. The release workflows sign SHA256SUMS (scripts/sign-release.mjs,
+ * which writes SHA256SUMS.sig), and `dcd upgrade` and the install scripts check
+ * that signature before trusting the checksums in it.
  *
  * Run locally: pnpm build:binaries  (or: node scripts/build-binaries.mjs)
  * Run in CI:   .github/workflows/release-binaries.yml
