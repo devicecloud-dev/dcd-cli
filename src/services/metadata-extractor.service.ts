@@ -1,6 +1,7 @@
 import { parseBuffer } from 'bplist-parser';
-import { readFile, rm } from 'node:fs/promises';
+import { open, readFile, rm } from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Readable } from 'node:stream';
 import StreamZip from 'node-stream-zip';
 import { parse } from 'plist';
 
@@ -12,7 +13,11 @@ export interface TAppMetadata {
   /** APK only: the native ABIs shipped under `lib/<abi>/`, sorted. */
   abis?: string[];
   appId: string;
-  /** APK only: the CPU families the APK can run on. See `apkArchitectures`. */
+  /**
+   * The CPU families the app can run on. APK: see `apkArchitectures`. iOS:
+   * the slices in the main executable, see `machOArchitectures`. Left out when
+   * an iOS executable can't be read.
+   */
   architectures?: CpuArchitecture[];
   platform: 'android' | 'ios';
 }
@@ -29,7 +34,10 @@ export interface IMetadataExtractor {
  * Parses an Info.plist buffer (XML, UTF-8 BOM'd XML, or binary bplist).
  * Shared by the .app and .zip extractors.
  */
-function parseInfoPlist(buffer: Buffer): { CFBundleIdentifier: string } {
+function parseInfoPlist(buffer: Buffer): {
+  CFBundleExecutable?: string;
+  CFBundleIdentifier: string;
+} {
   let data;
   const bufferType = buffer[0];
   // 60 = '<' (XML plist), 239 = UTF-8 BOM, 98 = 'b' (binary "bplist")
@@ -42,6 +50,121 @@ function parseInfoPlist(buffer: Buffer): { CFBundleIdentifier: string } {
   }
 
   return data;
+}
+
+/**
+ * How many bytes of an iOS executable to read. A fat header is 8 bytes plus
+ * 20 (or 32) per slice, and a thin header puts the CPU type at byte 4, so
+ * this covers any real binary many times over.
+ */
+export const MACH_O_HEADER_BYTES = 4096;
+
+const CPU_ARCH_ABI64 = 0x01_00_00_00;
+const CPU_TYPE_X86 = 7;
+const CPU_TYPE_ARM = 12;
+
+function cpuFamily(cpuType: number): CpuArchitecture | undefined {
+  switch (cpuType & ~CPU_ARCH_ABI64) {
+    case CPU_TYPE_ARM: {
+      return 'arm';
+    }
+
+    case CPU_TYPE_X86: {
+      return 'x86';
+    }
+
+    default: {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The CPU families in a Mach-O executable, from the start of the file: one
+ * for a thin binary, one per slice for a fat (universal) one. Undefined when
+ * the bytes are not a Mach-O header we know.
+ *
+ * WHY: an iOS simulator build with only an x86_64 slice runs under Rosetta on
+ * an Apple Silicon Mac. Apple drops general-purpose Rosetta in macOS 28, so
+ * the platform needs to know which uploads have no arm64 slice before its
+ * hosts move there. Simulator and device arm64 slices share a CPU type; a
+ * device-only build never reaches a simulator, so `arm` is enough.
+ */
+export function machOArchitectures(header: Buffer): CpuArchitecture[] | undefined {
+  if (header.length < 8) return undefined;
+  const found = new Set<CpuArchitecture>();
+  const magicBE = header.readUInt32BE(0);
+
+  if (magicBE === 0xca_fe_ba_be || magicBE === 0xca_fe_ba_bf) {
+    // Fat header: big-endian, then one fat_arch (20 bytes) or fat_arch_64
+    // (32 bytes) per slice, each starting with its CPU type.
+    const stride = magicBE === 0xca_fe_ba_be ? 20 : 32;
+    const count = header.readUInt32BE(4);
+    if (count === 0 || 8 + count * stride > header.length) return undefined;
+    for (let i = 0; i < count; i++) {
+      const family = cpuFamily(header.readUInt32BE(8 + i * stride));
+      if (family) found.add(family);
+    }
+  } else {
+    // Thin header: 0xfeedface / 0xfeedfacf, stored little-endian on every
+    // CPU Apple ships, with the CPU type straight after the magic.
+    const magicLE = header.readUInt32LE(0);
+    if (magicLE !== 0xfe_ed_fa_ce && magicLE !== 0xfe_ed_fa_cf) return undefined;
+    const family = cpuFamily(header.readUInt32LE(4));
+    if (family) found.add(family);
+  }
+
+  return (['arm', 'x86'] as const).filter((arch) => found.has(arch));
+}
+
+/** The first `bytes` bytes of a file, or fewer if it is shorter. */
+async function readFileStart(filePath: string, bytes: number): Promise<Buffer> {
+  const handle = await open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The first `bytes` bytes of a zip entry, without inflating the rest of it. */
+async function readZipEntryStart(
+  zip: InstanceType<typeof StreamZip.async>,
+  name: string,
+  bytes: number,
+): Promise<Buffer> {
+  // node-stream-zip types it as NodeJS.ReadableStream; it is a Readable.
+  const stream = (await zip.stream(name)) as Readable;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of stream) {
+      const buffer = chunk as Buffer;
+      chunks.push(buffer);
+      total += buffer.length;
+      if (total >= bytes) break;
+    }
+  } finally {
+    stream.destroy();
+  }
+
+  return Buffer.concat(chunks).subarray(0, bytes);
+}
+
+/** Adds `architectures` when the executable's header can be read. */
+async function withArchitectures(
+  metadata: TAppMetadata,
+  readHeader: () => Promise<Buffer>,
+): Promise<TAppMetadata> {
+  try {
+    const architectures = machOArchitectures(await readHeader());
+    return architectures ? { ...metadata, architectures } : metadata;
+  } catch {
+    // Unknown is fine: the platform treats a missing value as "runs anywhere".
+    return metadata;
+  }
 }
 
 const ABI_ARCHITECTURE: Record<string, CpuArchitecture> = {
@@ -144,8 +267,12 @@ export class IosAppMetadataExtractor implements IMetadataExtractor {
     const infoPlistPath = path.normalize(path.join(filePath, 'Info.plist'));
     const buffer = await readFile(infoPlistPath);
     const data = parseInfoPlist(buffer);
-    const appId = data.CFBundleIdentifier;
-    return { appId, platform: 'ios' };
+    const metadata: TAppMetadata = { appId: data.CFBundleIdentifier, platform: 'ios' };
+    const executable = data.CFBundleExecutable;
+    if (!executable) return metadata;
+    return withArchitectures(metadata, () =>
+      readFileStart(path.join(filePath, executable), MACH_O_HEADER_BYTES),
+    );
   }
 }
 
@@ -158,46 +285,36 @@ export class IosZipMetadataExtractor implements IMetadataExtractor {
   }
 
   async extract(filePath: string): Promise<TAppMetadata> {
-    return new Promise<TAppMetadata>((resolve, reject) => {
-      const zip = new StreamZip({ file: filePath });
+    const zip = new StreamZip.async({ file: filePath });
+    try {
+      // The first Info.plist in the shallowest directory is the app's own;
+      // deeper ones belong to frameworks and plugins inside it.
+      const entries = Object.values(await zip.entries());
+      const infoPlist = entries
+        .filter((e) => e.name.endsWith('.app/Info.plist'))
+        .sort((a, b) => a.name.split('/').length - b.name.split('/').length)[0];
 
-      // A throw inside an emitter callback escapes the caller's try/catch and
-      // crashes the process, so route all failures through reject explicitly.
-      zip.on('ready', () => {
-        try {
-          // Get all entries and sort them by path depth
-          const entries = Object.values(zip.entries());
-          const sortedEntries = entries.sort((a, b) => {
-            const aDepth = a.name.split('/').length;
-            const bDepth = b.name.split('/').length;
-            return aDepth - bDepth;
-          });
+      if (!infoPlist) {
+        throw new Error('Failed to find info plist');
+      }
 
-          // Find the first Info.plist in the shallowest directory
-          const infoPlist = sortedEntries.find((e) =>
-            e.name.endsWith('.app/Info.plist'),
-          );
-
-          if (!infoPlist) {
-            reject(new Error('Failed to find info plist'));
-            return;
-          }
-
-          const buffer = zip.entryDataSync(infoPlist.name);
-          const data = parseInfoPlist(buffer);
-          resolve({ appId: data.CFBundleIdentifier, platform: 'ios' });
-        } catch (error) {
-          reject(error);
-        } finally {
-          zip.close();
-        }
-      });
-
-      zip.on('error', (error) => {
-        zip.close();
-        reject(error);
-      });
-    });
+      const data = parseInfoPlist(await zip.entryData(infoPlist.name));
+      const metadata: TAppMetadata = {
+        appId: data.CFBundleIdentifier,
+        platform: 'ios',
+      };
+      const executable = data.CFBundleExecutable;
+      if (!executable) return metadata;
+      const executableEntry = path.posix.join(
+        path.posix.dirname(infoPlist.name),
+        executable,
+      );
+      return await withArchitectures(metadata, () =>
+        readZipEntryStart(zip, executableEntry, MACH_O_HEADER_BYTES),
+      );
+    } finally {
+      await zip.close().catch(() => {});
+    }
   }
 }
 
