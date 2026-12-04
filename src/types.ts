@@ -9,8 +9,10 @@ export type TAppMetadata = {
   abis?: string[];
   appId: string;
   /**
-   * APK only: the CPU families the APK can run on, `arm`, `x86` or both.
-   * Stored on `binaries.metadata.architectures`. Both when it has no native code.
+   * The CPU families the app can run on, `arm`, `x86` or both. APK: from its
+   * native ABIs, both when it has none. iOS: the slices in the main executable,
+   * left out when it can't be read.
+   * Stored on `binaries.metadata.architectures`.
    */
   architectures?: CpuArchitecture[];
   platform: 'android' | 'ios';
