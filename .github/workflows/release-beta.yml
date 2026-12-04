@@ -129,10 +129,12 @@ jobs:
           node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.env.VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           node -p '"package.json is now " + require("./package.json").version'
 
+      # Bun is compiled into every binary we ship, so its version is pinned
+      # exactly in .bun-version rather than floating with a minor range.
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.3'
+          bun-version-file: .bun-version
 
       # Built before anything is published so a broken build fails the run
       # without leaving a half-release behind. build-binaries.mjs stamps
