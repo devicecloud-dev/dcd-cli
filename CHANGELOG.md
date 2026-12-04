@@ -1,5 +1,22 @@
 # Changelog
 
+## [5.17.0](https://github.com/devicecloud-dev/dcd-cli/compare/v5.16.0...v5.17.0) (2026-12-04)
+
+
+### Features
+
+* sign release binaries ([#382](https://github.com/devicecloud-dev/dcd-cli/issues/382)) ([9da7637](https://github.com/devicecloud-dev/dcd-cli/commit/9da76376df9bd61bfc31fbea3b37ad51f9968ce5))
+* **api:** send the runtime (bun or node) with the CLI identity headers ([#377](https://github.com/devicecloud-dev/dcd-cli/issues/377)) ([ed3c255](https://github.com/devicecloud-dev/dcd-cli/commit/ed3c2554132c8e3e58865ecf1fa73bb54f8c3d71))
+* **device:** show the session's locale in dcd device status ([#374](https://github.com/devicecloud-dev/dcd-cli/issues/374)) ([ee995df](https://github.com/devicecloud-dev/dcd-cli/commit/ee995df83288a2309ebf1f721d09dd9d490eb6c9))
+* **retry:** add dcd retry to rerun failed tests ([#370](https://github.com/devicecloud-dev/dcd-cli/issues/370)) ([e0d5827](https://github.com/devicecloud-dev/dcd-cli/commit/e0d58278672cf381879641590f4da9429ecfd517))
+* **upload:** record iOS executable architectures in binary metadata ([#380](https://github.com/devicecloud-dev/dcd-cli/issues/380)) ([1d3f2b4](https://github.com/devicecloud-dev/dcd-cli/commit/1d3f2b4a525f6dc936d5f2deff40eb079593fa06))
+
+
+### Bug Fixes
+
+* **cloud:** mask -e values in the options summary and debug log ([#376](https://github.com/devicecloud-dev/dcd-cli/issues/376)) ([6776b6e](https://github.com/devicecloud-dev/dcd-cli/commit/6776b6e63265c25e2d514f9ef70d0751bf179754))
+* **release:** publish the beta tarball by its ./ path ([#385](https://github.com/devicecloud-dev/dcd-cli/issues/385)) ([f3d68af](https://github.com/devicecloud-dev/dcd-cli/commit/f3d68af55bd56f534b2abd74bd7f8cf11d3f7478))
+
 ## [5.16.0](https://github.com/devicecloud-dev/dcd-cli/compare/v5.15.0...v5.16.0) (2026-11-30)
 
 

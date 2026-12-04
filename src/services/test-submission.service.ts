@@ -9,6 +9,7 @@ import {
   encryptFlowBuffer,
   resolveKekPublicKey,
 } from '../utils/envelope.js';
+import { maskEnvValues } from '../utils/options-summary.js';
 import { toPortableRelativePath } from '../utils/paths.js';
 import { IExecutionPlan } from './execution-plan.service.js';
 
@@ -160,7 +161,9 @@ export class TestSubmissionService {
       this.logDebug(
         debug,
         logger,
-        `[DEBUG] Environment variables: ${JSON.stringify(envObject)}`,
+        // Values masked: they are often secrets, and debug output ends up in
+        // CI logs.
+        `[DEBUG] Environment variables: ${maskEnvValues(env).join(', ')}`,
       );
     }
 

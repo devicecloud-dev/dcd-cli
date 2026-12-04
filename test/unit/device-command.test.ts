@@ -1166,6 +1166,17 @@ describe('dcd device', () => {
       expect(await runText('status', { id: 'a-b-c' })).to.include('A person has control');
     });
 
+    it('status shows the locale the device was set to, and no line when none was', async () => {
+      stubFetch(() => ({ body: { session: session('a-b-c', { locale: 'de_DE', os_version: '26.5' }) } }));
+      expect(await runText('status', { id: 'a-b-c' })).to.match(/locale\s+de_DE/);
+
+      stubFetch(() => ({ body: { session: session('a-b-c', { locale: null }) } }));
+      expect(await runText('status', { id: 'a-b-c' })).not.to.include('locale');
+
+      stubFetch(() => ({ body: { session: session('a-b-c') } }));
+      expect(await runText('status', { id: 'a-b-c' })).not.to.include('locale');
+    });
+
     it('status still works on an API without the human route', async () => {
       stubFetch((call) =>
         call.url.endsWith('/human') ? { status: 404, body: { statusCode: 404, message: 'Not Found' } } : { body: { session: session('a-b-c') } },

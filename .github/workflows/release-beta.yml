@@ -33,55 +33,46 @@ on:
         default: false
         type: boolean
 
+# A beta is published only after its binaries are signed and verified, so a
+# failure anywhere before `publish` leaves nothing behind: no npm version, no
+# tag, no release.
+#
+#   build    resolve the version, build the binaries and the npm tarball   no secrets
+#   sign     sign SHA256SUMS                     `cli-beta-signing` environment
+#   verify   check the signature and every hash, as `dcd upgrade` would
+#   publish  npm, then the GitHub prerelease and its assets
+#
+# Beta keys may only sign prereleases, and `cli-beta-signing` admits only the
+# `dev` branch, so betas are cut from `dev`.
 permissions:
-  contents: write
-  # Trusted publishing: npm mints a short-lived token from the OIDC claim rather
-  # than a long-lived NPM_TOKEN.
-  #
-  # The trusted publisher registered on npmjs.com must name the workflow that
-  # STARTED the run, so this file needs its own publisher entry — the existing
-  # one names release-please.yml and will NOT cover this workflow. Without it npm
-  # rejects the write as `E404 ... PUT /@devicecloud.dev%2fdcd`, which reads like
-  # a missing package rather than an auth failure.
-  # See https://docs.npmjs.com/trusted-publishers
-  id-token: write
+  contents: read
 
 jobs:
-  release-beta:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      # Betas come off `dev` or a feature branch. `production` is the stable line
-      # and the release PR sets its package.json version there; cutting a beta
-      # from it would build from a tree that another process is also writing.
-      - name: Reject beta releases from production
-        if: github.ref_name == 'production'
+      # `production` is the stable line, and a feature branch would publish a
+      # build nobody reviewed; both would also fail later, at `sign`.
+      - name: Only dev cuts betas
         run: |
-          echo "Error: beta releases may not be cut from 'production'. Dispatch from 'dev' or a feature branch."
-          exit 1
+          if [ "$GITHUB_REF" != refs/heads/dev ]; then
+            echo "::error::Betas are cut from dev (this run is on ${GITHUB_REF})."
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
         with:
           # Full history so the tag-collision check below sees every tag.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6.1.0
         with:
           run_install: false
 
-      # Node 24 for its bundled npm 11: trusted publishing needs npm >= 11.5.1
-      # and Node 22 ships npm 10.9.
-      #
-      # Deliberately NO `registry-url`. It looks harmless — npmjs.org is the
-      # default registry anyway — but it makes setup-node write an .npmrc
-      # containing `//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}`. With no
-      # NODE_AUTH_TOKEN in the env (the whole point of trusted publishing) that
-      # expands to an EMPTY token, npm sees auth as already configured, never
-      # performs the OIDC exchange, and PUTs unauthenticated. npm answers an
-      # unauthorised write to an existing package with 404, not 403, so the
-      # symptom is a bare `E404 ... PUT /@devicecloud.dev%2fdcd` and a log with no
-      # mention of OIDC at all. That is what broke 5.6.0-beta.1 and beta.2.
-      # See actions/setup-node#1551 and npm/documentation#1960.
       - uses: actions/setup-node@v7
         with:
           node-version: '24.x'
@@ -101,6 +92,17 @@ jobs:
           else
             node scripts/next-beta-version.mjs --bump "$INPUT_BUMP"
           fi
+
+      # Beta keys can only sign a prerelease, and the CLI refuses a beta-signed
+      # stable version, so catch it here rather than at `sign`.
+      - name: Refuse a version that is not a prerelease
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          case "$VERSION" in
+            *-*) echo "${VERSION} is a prerelease" ;;
+            *) echo "::error::${VERSION} is not a prerelease; stable releases go through the release PR."; exit 1 ;;
+          esac
 
       # The registry knows what has been PUBLISHED; it does not know what has
       # been TAGGED. v5.6.0-beta.1 and v5.6.0-beta.2 are tags whose npm publish
@@ -129,17 +131,184 @@ jobs:
           node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.env.VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           node -p '"package.json is now " + require("./package.json").version'
 
+      # Bun is compiled into every binary we ship, so its version is pinned
+      # exactly in .bun-version rather than floating with a minor range.
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.3'
+          bun-version-file: .bun-version
 
-      # Built before anything is published so a broken build fails the run
-      # without leaving a half-release behind. build-binaries.mjs stamps
-      # __DCD_CLI_VERSION__ from package.json, which is why the step above has to
-      # run first.
+      # build-binaries.mjs stamps __DCD_CLI_VERSION__ from package.json, which
+      # is why the step above has to run first.
       - name: Build binaries for all platforms
         run: node scripts/build-binaries.mjs
+
+      # A binary that lost the stamp would call itself the last stable and
+      # upgrade on the stable channel.
+      - name: Check the binary reports the beta version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          reported=$(./dist-bin/dcd-linux-x64 --version)
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::dcd-linux-x64 --version says '${reported}', expected '${VERSION}'."
+            exit 1
+          fi
+
+      # Packed here, published as-is in `publish`, so npm gets exactly what was
+      # built alongside the signed binaries.
+      - name: Pack the npm package
+        run: |
+          mkdir npm-pack
+          npm pack --pack-destination npm-pack
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin/
+          if-no-files-found: error
+          overwrite: true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: npm-pack/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Summary (dry run)
+        if: ${{ inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### Beta ${VERSION}"
+            echo
+            echo "**Dry run** — built, but nothing was signed, published or tagged."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: cli-beta-signing
+    steps:
+      - name: Only dev signs betas
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/dev ]; then
+            echo "::error::Betas are signed from dev only (this run is on ${GITHUB_REF})."
+            exit 1
+          fi
+
+      # For scripts/sign-release.mjs and the public keys in release-keys/.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Node 24 for ML-DSA in node:crypto. sign-release.mjs uses built-ins only,
+      # so nothing is installed into this job.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - name: Sign SHA256SUMS
+        env:
+          CLI_SIGNING_KEY_P256: ${{ secrets.CLI_SIGNING_KEY_P256 }}
+          CLI_SIGNING_KEY_MLDSA65: ${{ secrets.CLI_SIGNING_KEY_MLDSA65 }}
+          CLI_SIGNING_KEY_ID_P256: ${{ vars.CLI_SIGNING_KEY_ID_P256 }}
+          CLI_SIGNING_KEY_ID_MLDSA65: ${{ vars.CLI_SIGNING_KEY_ID_MLDSA65 }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node scripts/sign-release.mjs --version "$VERSION" --channel beta --dir dist-bin
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signature
+          path: dist-bin/SHA256SUMS.sig
+          if-no-files-found: error
+          overwrite: true
+
+  verify:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: signature
+          path: dist-bin
+
+      # The keys built into the CLI, on the Bun the binaries embed: if this
+      # passes, `dcd upgrade` on these binaries accepts this release.
+      - name: Verify the signature and every hash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bun scripts/verify-release.ts "$VERSION" dist-bin
+
+  publish:
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Trusted publishing: npm mints a short-lived token from the OIDC claim rather
+      # than a long-lived NPM_TOKEN.
+      #
+      # The trusted publisher registered on npmjs.com must name the workflow that
+      # STARTED the run, so this file needs its own publisher entry — the existing
+      # one names release-please.yml and will NOT cover this workflow. Without it npm
+      # rejects the write as `E404 ... PUT /@devicecloud.dev%2fdcd`, which reads like
+      # a missing package rather than an auth failure.
+      # See https://docs.npmjs.com/trusted-publishers
+      id-token: write
+    steps:
+      # Node 24 for its bundled npm 11: trusted publishing needs npm >= 11.5.1
+      # and Node 22 ships npm 10.9.
+      #
+      # Deliberately NO `registry-url`. It looks harmless — npmjs.org is the
+      # default registry anyway — but it makes setup-node write an .npmrc
+      # containing `//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}`. With no
+      # NODE_AUTH_TOKEN in the env (the whole point of trusted publishing) that
+      # expands to an EMPTY token, npm sees auth as already configured, never
+      # performs the OIDC exchange, and PUTs unauthenticated. npm answers an
+      # unauthorised write to an existing package with 404, not 403, so the
+      # symptom is a bare `E404 ... PUT /@devicecloud.dev%2fdcd` and a log with no
+      # mention of OIDC at all. That is what broke 5.6.0-beta.1 and beta.2.
+      # See actions/setup-node#1551 and npm/documentation#1960.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: npm-package
+          path: npm-pack
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: binaries
+          path: dist-bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: signature
+          path: dist-bin
 
       # npm BEFORE the GitHub release, deliberately. The old pipeline created the
       # tag and release first and published second, so when the npm leg failed it
@@ -150,15 +319,17 @@ jobs:
       # `npm publish`, not `pnpm publish`: pnpm only learned the OIDC exchange in
       # v11 and this repo pins pnpm 10.17 in packageManager. No NODE_AUTH_TOKEN on
       # this step — its presence would take precedence over the OIDC token.
+      #
+      # The tarball path starts with ./ on purpose: npm reads `npm-pack/x.tgz`
+      # as the GitHub shorthand owner/repo and tries to clone it.
       - name: Publish to npm
-        if: ${{ !inputs.dry_run }}
-        run: npm publish --tag beta
+        run: npm publish ./npm-pack/*.tgz --tag beta
 
       - name: Create the GitHub prerelease
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           gh release create "v${VERSION}" \
             --prerelease \
@@ -166,29 +337,28 @@ jobs:
             --title "v${VERSION}" \
             --generate-notes
 
+      # Binaries first, then the signature, then SHA256SUMS: a client that
+      # finds SHA256SUMS finds everything it checks against it. The globs take
+      # whatever build-binaries.mjs wrote, so a new target is added in one place.
       - name: Upload binaries to the prerelease
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        # Glob rather than a hand-listed set: build-binaries.mjs rm -rf's
-        # dist-bin and then writes exactly the five binaries plus SHA256SUMS, so
-        # the directory IS the asset list. Naming them here as well would mean a
-        # new target had to be added in three places instead of one.
-        run: gh release upload "v${VERSION}" dist-bin/* --clobber
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob
+          gh release upload "v${VERSION}" dist-bin/!(SHA256SUMS|SHA256SUMS.sig) --clobber
+          gh release upload "v${VERSION}" dist-bin/SHA256SUMS.sig --clobber
+          gh release upload "v${VERSION}" dist-bin/SHA256SUMS --clobber
 
       - name: Summary
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           {
             echo "### Beta ${VERSION}"
             echo
-            if [ "${DRY_RUN}" = "true" ]; then
-              echo "**Dry run** — nothing was published or tagged."
-            else
-              echo "- npm: \`npx @devicecloud.dev/dcd@${VERSION}\` (dist-tag \`beta\`)"
-              echo "- release: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
-            fi
+            echo "- npm: \`npx @devicecloud.dev/dcd@${VERSION}\` (dist-tag \`beta\`)"
+            echo "- release: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
           } >> "$GITHUB_STEP_SUMMARY"

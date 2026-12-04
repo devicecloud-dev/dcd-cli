@@ -27,6 +27,16 @@ export interface DeviceSession {
   release_reason: null | string;
   platform: string;
   model: null | string;
+  /**
+   * The iOS version ("26.5"), or the Android API level ("36"). Also part of
+   * `model`. Absent from older APIs.
+   */
+  os_version?: null | string;
+  /**
+   * The locale the device was set to, e.g. "de_DE"; null when none was asked
+   * for (the device's own default). Absent from older APIs.
+   */
+  locale?: null | string;
   client_label: null | string;
   created_at: string;
   /** When a device was assigned (billing starts); null while queued. Absent from older APIs. */
