@@ -293,7 +293,11 @@ describe('release signatures', () => {
       expect(checkReleaseKeys()).to.deep.equal([]);
     });
 
-    const p256Ids = pemIds.filter((id) => id.includes('-p256-'));
+    // From the keys in the source, not from file names: these ids are handed
+    // to a shell. The test above holds the release-keys/ file names to the same list.
+    const p256Ids = Object.keys(RELEASE_SIGNING_KEYS)
+      .filter((id) => RELEASE_SIGNING_KEYS[id].alg === 'ecdsa-p256-sha256')
+      .sort();
 
     it('embeds the same P-256 keys and scopes in install.sh', function () {
       if (process.platform === 'win32') this.skip();
