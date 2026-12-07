@@ -4,14 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { retryCommand } from '../../src/commands/retry.js';
 import {
   failedAttemptsOfFlow,
   failedTestsLeft,
   latestAttempts,
   notRetriedCountFrom,
   notRetriedFromResponse,
-  retryCommand,
-} from '../../src/commands/retry.js';
+} from '../../src/services/retry.service.js';
 import type { components } from '../../src/types/generated/schema.types.js';
 
 type ResultRow = components['schemas']['TResultResponse'];

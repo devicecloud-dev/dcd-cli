@@ -41,7 +41,7 @@
         },
         {
           "name": "DCD_MCP_READONLY",
-          "description": "Set to 1 to hide the billable dcd_run_cloud_test tool (recommended for autonomous agents).",
+          "description": "Set to 1 to hide the tools that start tests: the billable dcd_run_cloud_test, and dcd_retry_test (recommended for autonomous agents).",
           "isRequired": false
         },
         {
