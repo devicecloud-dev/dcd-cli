@@ -2,7 +2,8 @@
  * `dcd retry` — run tests again that already ran, without uploading anything.
  *
  * - `--upload-id <id>` retries every failed test in that upload. Any the API
- *   can't retry are listed by result id; if none could be, the command fails.
+ *   can't retry are listed by result id, with the API's reason when it gives
+ *   one; if none could be retried, the command fails.
  * - `--upload-id <id> --flow <name>` retries only the failed attempts of one
  *   flow (on every device it failed on).
  * - `--result-id <id>` retries exactly one result.
@@ -18,6 +19,7 @@ import { jsonFlag } from '../config/flags/output.flags.js';
 import { ApiGateway } from '../gateways/api-gateway.js';
 import { deviceFromResultRow } from '../services/results-polling.service.js';
 import type { AuthContext } from '../types/domain/auth.types.js';
+import type { ApiNotRetriedTest } from '../types/domain/retry.types.js';
 import type { components } from '../types/generated/schema.types.js';
 import { resolveAuth } from '../utils/auth.js';
 import { CliError, logger } from '../utils/cli.js';
@@ -43,8 +45,29 @@ export interface RetriedTest {
 export interface NotRetriedTest {
   device?: string;
   name: string;
+  /** Why the API refused it. Absent from an API that only gave a count. */
+  reason?: string;
   /** Its latest attempt, still failed. `--result-id` with it shows why. */
   resultId: number;
+}
+
+/**
+ * The skipped tests an upload retry names in `notRetried`, with the reason
+ * for each. Undefined when the API sent no such list, so the caller falls
+ * back to the count in the message.
+ */
+export function notRetriedFromResponse(response: unknown): NotRetriedTest[] | undefined {
+  const list = (response as { notRetried?: unknown } | null)?.notRetried;
+  if (!Array.isArray(list)) return undefined;
+
+  return (list as Partial<ApiNotRetriedTest>[])
+    .filter((test) => typeof test?.resultId === 'number')
+    .map((test) => ({
+      device: test.device || undefined,
+      name: test.testFileName ?? `result ${test.resultId}`,
+      reason: test.reason || undefined,
+      resultId: test.resultId as number,
+    }));
 }
 
 /** The device a result ran on as one label, e.g. `iPhone 16 18`, if known. */
@@ -55,9 +78,9 @@ export function deviceLabel(row: ResultRow): string | undefined {
 }
 
 /**
- * How many failed tests an upload retry skipped. The API retries what it can
- * and reports the rest only in its message ("Retried 2 failed test(s); 1
- * could not be retried"), so that is where the count comes from.
+ * How many failed tests an upload retry skipped, for an API that reports them
+ * only in its message ("Retried 2 failed test(s); 1 could not be retried")
+ * and sends no `notRetried` list.
  */
 export function notRetriedCountFrom(message: string | undefined): number {
   const match = /(\d+) could not be retried/.exec(message ?? '');
@@ -195,9 +218,22 @@ function testLabel(test: { device?: string; name?: string; resultId: number }): 
 
 /** Plain-text lines naming each test that wasn't retried, for an error. */
 function listNotRetried(tests: NotRetriedTest[]): string {
-  const shown = tests.slice(0, MAX_LISTED).map((test) => `  result ${test.resultId}  ${testLabel(test)}`);
+  const shown = tests
+    .slice(0, MAX_LISTED)
+    .map((test) => `  result ${test.resultId}  ${testLabel(test)}${test.reason ? `: ${test.reason}` : ''}`);
   if (tests.length > MAX_LISTED) shown.push(`  …and ${tests.length - MAX_LISTED} more`);
   return shown.join('\n');
+}
+
+/**
+ * The line above a list of skipped tests. With the API's reasons, the list
+ * says why; without them, it points at `--result-id`, which does. Ends in `:`
+ * when a list follows.
+ */
+function notRetriedHeadline(head: string, tests: NotRetriedTest[] | undefined, pronoun: string): string {
+  const listFollows = Boolean(tests && tests.length > 0);
+  if (listFollows && tests?.every((test) => test.reason)) return `${head}:`;
+  return `${head}. Retry ${pronoun} with --result-id to see why${listFollows ? ':' : '.'}`;
 }
 
 /** What a retry did, as the human output shows it and `--json` prints it. */
@@ -228,14 +264,19 @@ function render({ notRetried, notRetriedCount, retried, retriedCount, uploadId }
     const listed = notRetried ?? [];
     rows.push(
       ui.warn(
-        `${plural(notRetriedCount, 'failed test')} could not be retried. Retry ${
-          notRetriedCount === 1 ? 'it' : 'each'
-        } with --result-id to see why${listed.length > 0 ? ':' : '.'}`,
+        notRetriedHeadline(
+          `${plural(notRetriedCount, 'failed test')} could not be retried`,
+          notRetried,
+          notRetriedCount === 1 ? 'it' : 'each',
+        ),
       ),
       ...ui.fields(
         listed
           .slice(0, MAX_LISTED)
-          .map((test): Field => [testLabel(test), `result ${formatId(String(test.resultId))}`]),
+          .map((test): Field => [
+            testLabel(test),
+            `result ${formatId(String(test.resultId))}${test.reason ? `: ${test.reason}` : ''}`,
+          ]),
       ),
     );
     if (listed.length > MAX_LISTED) rows.push(colors.dim(`…and ${listed.length - MAX_LISTED} more`));
@@ -344,20 +385,26 @@ async function retryMain({
     const response = await ApiGateway.retryTest(apiUrl, auth, { uploadId });
     retriedCount = response.retriedCount ?? 0;
     retried = [];
-    notRetriedCount = notRetriedCountFrom(response.message);
-    if (notRetriedCount > 0) {
-      notRetried = await readFailedTestsLeft(apiUrl, auth, uploadId as string);
+    notRetried = notRetriedFromResponse(response);
+    if (notRetried) {
+      notRetriedCount = notRetried.length;
+    } else {
+      // An API without `notRetried` gives only a count; name the tests from
+      // the upload's results instead, without reasons.
+      notRetriedCount = notRetriedCountFrom(response.message);
+      if (notRetriedCount > 0) {
+        notRetried = await readFailedTestsLeft(apiUrl, auth, uploadId as string);
+      }
     }
 
     if (retriedCount === 0 && notRetriedCount > 0) {
       const which =
         notRetriedCount === 1
-          ? `The failed test in upload ${uploadId} could not be retried. Retry it`
-          : `None of the ${notRetriedCount} failed tests in upload ${uploadId} could be retried. Retry one`;
+          ? `The failed test in upload ${uploadId} could not be retried`
+          : `None of the ${notRetriedCount} failed tests in upload ${uploadId} could be retried`;
+      const headline = notRetriedHeadline(which, notRetried, notRetriedCount === 1 ? 'it' : 'one');
       throw new CliError(
-        `${which} with --result-id to see why${
-          notRetried && notRetried.length > 0 ? `:\n${listNotRetried(notRetried)}` : '.'
-        }`,
+        notRetried && notRetried.length > 0 ? `${headline}\n${listNotRetried(notRetried)}` : headline,
       );
     }
 
