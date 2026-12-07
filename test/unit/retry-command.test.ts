@@ -9,6 +9,7 @@ import {
   failedTestsLeft,
   latestAttempts,
   notRetriedCountFrom,
+  notRetriedFromResponse,
   retryCommand,
 } from '../../src/commands/retry.js';
 import type { components } from '../../src/types/generated/schema.types.js';
@@ -300,7 +301,7 @@ describe('dcd retry', () => {
     expect(out.match(/⎿/g)).to.have.length(1);
   });
 
-  describe('when the API skips some of an upload\'s failed tests', () => {
+  describe('when the API skips some of an upload\'s failed tests and gives only a count', () => {
     const skipped = 'Retried 2 failed test(s); 1 could not be retried';
     // After the retry: 10 and 11 have new pending attempts, 12 is still failed.
     const after = [
@@ -398,6 +399,99 @@ describe('dcd retry', () => {
       expect(body.error).to.include(`None of the 2 failed tests in upload ${UPLOAD} could be retried`);
       expect(body.error).to.include('result 10  flows/a.yaml');
       expect(body.error).to.include('result 11  flows/b.yaml');
+    });
+  });
+
+  describe('when the API names the tests it skipped, with reasons', () => {
+    const notRetried = [
+      {
+        device: 'iPhone 16 - 18',
+        reason: 'Binary upload deleted',
+        resultId: 12,
+        testFileName: 'flows/c.yaml',
+      },
+    ];
+
+    it('reads the list from the response', () => {
+      expect(notRetriedFromResponse({ notRetried })).to.deep.equal([
+        { device: 'iPhone 16 - 18', name: 'flows/c.yaml', reason: 'Binary upload deleted', resultId: 12 },
+      ]);
+      expect(notRetriedFromResponse({ notRetried: [] })).to.deep.equal([]);
+      expect(notRetriedFromResponse({ message: 'Retried 1 failed test(s)' })).to.equal(undefined);
+      expect(notRetriedFromResponse({ notRetried: [{ reason: 'x' }, null] })).to.deep.equal([]);
+    });
+
+    it('shows each reason without reading the results again', async () => {
+      const calls = stubFetch(() => ({
+        body: {
+          message: 'Retried 2 failed test(s); 1 could not be retried',
+          notRetried,
+          retriedCount: 2,
+          success: true,
+        },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(calls.map((c) => c.method)).to.deep.equal(['POST']);
+      expect(out).to.include('Retried 2 failed tests');
+      expect(out).to.include('1 failed test could not be retried:');
+      expect(out).not.to.include('--result-id to see why');
+      expect(out).to.match(/flows\/c\.yaml · iPhone 16 - 18\s+result 12: Binary upload deleted/);
+    });
+
+    it('trusts the list over the message, and prints nothing extra when it is empty', async () => {
+      const calls = stubFetch(() => ({
+        body: { message: 'Retried 3 failed test(s)', notRetried: [], retriedCount: 3, success: true },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(calls).to.have.length(1);
+      expect(JSON.parse(out)).to.deep.equal({ retried: [], retriedCount: 3, notRetried: [], uploadId: UPLOAD });
+    });
+
+    it('adds the reasons to --json', async () => {
+      stubFetch(() => ({
+        body: { notRetried, retriedCount: 2, success: true },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(JSON.parse(out)).to.deep.equal({
+        notRetried: [
+          { device: 'iPhone 16 - 18', name: 'flows/c.yaml', reason: 'Binary upload deleted', resultId: 12 },
+        ],
+        notRetriedCount: 1,
+        retried: [],
+        retriedCount: 2,
+        uploadId: UPLOAD,
+      });
+    });
+
+    it('fails with the reasons when none could be retried', async () => {
+      stubFetch(() => ({
+        body: {
+          message: 'Retried 0 failed test(s); 1 could not be retried',
+          notRetried,
+          retriedCount: 0,
+          success: true,
+        },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(1);
+      expect(out).to.include(`The failed test in upload ${UPLOAD} could not be retried:`);
+      expect(out).to.include('result 12  flows/c.yaml · iPhone 16 - 18: Binary upload deleted');
+      expect(out).not.to.include('--result-id to see why');
     });
   });
 
