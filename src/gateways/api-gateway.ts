@@ -1,4 +1,4 @@
-import { createWriteStream, mkdirSync } from 'node:fs';
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
@@ -295,19 +295,31 @@ export const ApiGateway = {
       throw new Error(`${operation}: server response contained no body to download`);
     }
 
-    // Handle tilde expansion for home directory
-    const expandedPath = expandHome(destinationPath);
+    let fileStream: WriteStream;
+    try {
+      // Handle tilde expansion for home directory
+      const expandedPath = expandHome(destinationPath);
 
-    // Create directory structure if it doesn't exist
-    const directory = path.dirname(expandedPath);
-    if (directory !== '.') {
-      mkdirSync(directory, { recursive: true });
+      // Create directory structure if it doesn't exist
+      const directory = path.dirname(expandedPath);
+      if (directory !== '.') {
+        mkdirSync(directory, { recursive: true });
+      }
+
+      // Use 'w' flag to overwrite existing files instead of failing.
+      fileStream = createWriteStream(expandedPath, { flags: 'w' });
+    } catch (error) {
+      // Nothing will read the body now, so cancel it. Left alone, the
+      // connection stays open with the server stalled behind it, and in a
+      // process that keeps running (the MCP server) that lasts until a
+      // timeout somewhere closes it, minutes later.
+      await res.body.cancel(error).catch(() => {});
+      throw error;
     }
 
-    // Use 'w' flag to overwrite existing files instead of failing.
     // pipeline (unlike .pipe) propagates source-stream errors, so a
-    // mid-download network failure rejects instead of hanging forever.
-    const fileStream = createWriteStream(expandedPath, { flags: 'w' });
+    // mid-download network failure rejects instead of hanging forever. A
+    // failure on either side destroys both, which cancels the body.
     await pipeline(
       Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
       fileStream,
@@ -433,6 +445,8 @@ export const ApiGateway = {
       return failure('bundle_request_failed', errorDetail(error));
     }
     if (!zipRes.ok) {
+      // Nothing reads this body; cancel it so the connection isn't held open.
+      await zipRes.body?.cancel().catch(() => {});
       return failure('bundle_http_error', { status: zipRes.status });
     }
 
