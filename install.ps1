@@ -11,7 +11,8 @@
 #   DCD_REQUIRE_SIGNATURE
 #                     Set to any value to refuse to install when the release
 #                     signature can't be checked (a release from before releases
-#                     were signed, or a .NET without ECDSA support)
+#                     were signed, pinned with DCD_VERSION, or a .NET without
+#                     ECDSA support)
 #
 # Every release since $FirstSigned (below) carries SHA256SUMS.sig, a signature
 # over its SHA256SUMS. The installer checks it with the P-256 keys below before
@@ -21,8 +22,9 @@
 $ErrorActionPreference = 'Stop'
 
 # The first release published with SHA256SUMS.sig. A release at or above it with
-# no signature is refused; an older one installs with a warning. A prerelease of
-# this version counts as older.
+# no signature is refused. An older one installs with a warning, but only when
+# DCD_VERSION pins it: the latest release on a channel always needs a signature.
+# A prerelease of this version counts as older.
 $FirstSigned = '5.17.0'
 
 # >>> release keys >>>
@@ -37,10 +39,12 @@ $ReleaseKeys = @{
 # <<< release keys <<<
 
 # Whether $Version is at or above $Minimum (X.Y.Z). A prerelease of $Minimum
-# counts as below it.
+# counts as below it. A part too long for [version] counts as at or above, so
+# that version needs a signature.
 function Test-VersionAtLeast([string]$Version, [string]$Minimum) {
     $core = ($Version -split '-', 2)[0]
     if ($core -eq $Minimum -and $core -ne $Version) { return $false }
+    if ($core -match '[0-9]{10}') { return $true }
     return ([version]$core) -ge ([version]$Minimum)
 }
 
@@ -96,10 +100,13 @@ function New-ReleaseVerifier([hashtable]$Key) {
 # Checks SHA256SUMS.sig against SHA256SUMS for $Version. Throws when the
 # signature is present but wrong. Lines for other algorithms (the CLI also
 # checks an ML-DSA-65 signature) and for keys this script doesn't know are
-# skipped.
-function Assert-ReleaseSignature([string]$Version, [string]$SumsPath, [string]$SigPath, [int]$SigStatus) {
+# skipped. $Channel is 'pinned' when DCD_VERSION chose the version.
+function Assert-ReleaseSignature([string]$Version, [string]$SumsPath, [string]$SigPath, [int]$SigStatus, [string]$Channel) {
     if ($SigStatus -eq 404) {
-        if (Test-VersionAtLeast $Version $FirstSigned) {
+        # Only a version the user pinned may come from before signing. The
+        # manifest that names the latest version comes from the same host as the
+        # release files, so it must not be able to choose an unsigned one.
+        if ($Channel -ne 'pinned' -or (Test-VersionAtLeast $Version $FirstSigned)) {
             throw "Release $Version has no SHA256SUMS.sig. It may still be publishing, so try again in a few minutes. If this persists, don't install it: report it to DeviceCloud support."
         }
         Skip-SignatureCheck "release $Version is older than signed releases ($FirstSigned)"
@@ -241,7 +248,7 @@ try {
         $sigStatus = if ($response) { [int]$response.StatusCode } else { 0 }
         if ($sigStatus -ne 404) { throw "Could not fetch the release signature: $sigUrl ($($_.Exception.Message))" }
     }
-    Assert-ReleaseSignature $version $sumsPath $sigPath $sigStatus
+    Assert-ReleaseSignature $version $sumsPath $sigPath $sigStatus $channel
 
     # --- download ---
     $tmp = Join-Path $work 'dcd.exe'
