@@ -146,29 +146,34 @@ describe('Artifacts Command Integration Tests', () => {
     });
   });
 
-  // This command fetches no notices, so it prints the deprecation
-  // itself. On stderr, before any download is tried.
-  describe('report format deprecation', () => {
-    it('warns that --report allure goes on 7 December 2026', async () => {
+  // This command fetches no notices, so it prints the removal itself, on
+  // stderr, before any download is tried. The API URL is dead, so a format
+  // that still downloads fails (exit 1); allure downloads nothing, so it
+  // exits 0 even here.
+  describe('removed report formats', () => {
+    it('says that --report allure was removed on 7 December 2026, and fetches nothing', async () => {
       const { stderr } = await run(
         `--upload-id ${mockUploadId} --report allure --api-key ${mockApiKey} --api-url ${DEAD_API_URL}`,
       );
-      expect(stderr).to.include('--report allure is deprecated');
+      expect(stderr).to.include('--report allure was removed');
       expect(stderr).to.include('7 December 2026');
+      expect(stderr).to.include('Skipped the Allure report download');
+      expect(stderr).to.not.include('Failed to download');
     });
 
-    it('warns about --report html-detailed', async () => {
-      const { stderr } = await run(
+    it('says that --report html-detailed was removed, and downloads html', async () => {
+      const { stderr } = await runFailing(
         `--upload-id ${mockUploadId} --report html-detailed --api-key ${mockApiKey} --api-url ${DEAD_API_URL}`,
       );
-      expect(stderr).to.include('--report html-detailed is deprecated');
+      expect(stderr).to.include('--report html-detailed was removed');
+      expect(stderr).to.include('/html-report');
     });
 
     it('says nothing for --report junit', async () => {
-      const { stderr } = await run(
+      const { stderr } = await runFailing(
         `--upload-id ${mockUploadId} --report junit --api-key ${mockApiKey} --api-url ${DEAD_API_URL}`,
       );
-      expect(stderr).to.not.include('deprecated');
+      expect(stderr).to.not.include('was removed');
     });
   });
 

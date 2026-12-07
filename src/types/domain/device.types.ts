@@ -18,7 +18,6 @@ export enum EiOSDevices {
   'ipad-pro-m5-13' = 'ipad-pro-m5-13',
   'iphone-14' = 'iphone-14',
   'iphone-16' = 'iphone-16',
-  'iphone-16-pro' = 'iphone-16-pro',
   'iphone-17' = 'iphone-17',
   'iphone-18-pro' = 'iphone-18-pro',
   'iphone-18-pro-max' = 'iphone-18-pro-max',

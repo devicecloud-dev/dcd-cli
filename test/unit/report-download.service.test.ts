@@ -5,6 +5,7 @@ import * as path from 'node:path';
 
 import { ApiGateway } from '../../src/gateways/api-gateway.js';
 import {
+  ALLURE_SKIPPED_WARNING,
   downloadsSucceeded,
   matchFlowResult,
   ReportDownloadService,
@@ -309,25 +310,18 @@ describe('ReportDownloadService', () => {
         expect(incomplete[0]).to.include({ route: 'html-report' });
       });
 
-      it('never checks a JUnit or Allure report, which are not ZIPs', async () => {
-        for (const [reportType, file, body] of [
-          ['junit', 'not-zip.xml', '<xml/>'],
-          ['allure', 'not-zip.html', '<html/>'],
-        ] as const) {
-          const outPath = path.join(tempDir, file);
-          mockFetch(200, body);
+      it('never checks a JUnit report, which is not a ZIP', async () => {
+        const outPath = path.join(tempDir, 'not-zip.xml');
+        mockFetch(200, '<xml/>');
 
-          const result = await service.downloadReports({
-            ...BASE,
-            allurePath: outPath,
-            junitPath: outPath,
-            reportType,
-          });
+        const result = await service.downloadReports({
+          ...BASE,
+          junitPath: outPath,
+          reportType: 'junit',
+        });
 
-          expect(result?.ok, reportType).to.equal(true);
-          expect(fs.readFileSync(outPath, 'utf8')).to.equal(body);
-        }
-
+        expect(result?.ok).to.equal(true);
+        expect(fs.readFileSync(outPath, 'utf8')).to.equal('<xml/>');
         expect(incomplete).to.deep.equal([]);
       });
     });
@@ -361,20 +355,31 @@ describe('ReportDownloadService', () => {
       expect(fs.readFileSync(outPath, 'utf8')).to.equal('<xml/>');
     });
 
-    it('uses GET /allure/{uploadId}/download for allure', async () => {
+    // Allure reports were removed on 7 December 2026: the API's download
+    // answers 410, so the CLI asks for nothing, warns, and does not count it
+    // as a failed download (`dcd artifacts` keeps exiting 0).
+    it('skips allure without a request, as a success', async () => {
       const outPath = path.join(tempDir, 'allure.html');
       mockFetch(200, '<html/>');
+      const warnings: string[] = [];
 
-      await service.downloadReports({
+      const result = await service.downloadReports({
         ...BASE,
         allurePath: outPath,
         reportType: 'allure',
+        warnLogger: (msg) => warnings.push(msg),
       });
 
-      expect(captured!.url).to.equal(
-        'https://api.example.com/allure/upload-xyz-456/download',
-      );
-      expect(fs.readFileSync(outPath, 'utf8')).to.equal('<html/>');
+      expect(captured).to.equal(null);
+      expect(result).to.deep.equal({
+        ok: true,
+        path: outPath,
+        skipped: true,
+        type: 'allure',
+      });
+      expect(downloadsSucceeded([result!])).to.equal(true);
+      expect(fs.existsSync(outPath)).to.be.false;
+      expect(warnings).to.deep.equal([ALLURE_SKIPPED_WARNING]);
     });
 
     it('uses GET /results/{uploadId}/html-report for html', async () => {
@@ -427,11 +432,11 @@ describe('ReportDownloadService', () => {
 
       await service.downloadReports({
         ...BASE,
-        reportType: 'allure',
+        reportType: 'junit',
         warnLogger: (msg) => warnings.push(msg),
       });
 
-      expect(warnings.join(' ')).to.match(/failed to download allure/i);
+      expect(warnings.join(' ')).to.match(/failed to download junit/i);
     });
   });
 
@@ -1087,27 +1092,26 @@ describe('ReportDownloadService default report paths', () => {
     expect(saved[0].filePath).to.equal(path.resolve(process.cwd(), 'out/report.html'));
   });
 
-  it('leaves the junit and allure defaults alone', async () => {
+  it('leaves the junit default alone, and saves nothing for allure', async () => {
     await download('junit');
     await download('allure');
 
     expect(saved.map((s) => s.filePath)).to.deep.equal([
       path.resolve(process.cwd(), 'report.xml'),
-      path.resolve(process.cwd(), 'report.html'),
     ]);
   });
 });
 
-// allure and html-detailed go on 7 December 2026. The values stay
+// allure and html-detailed were removed on 7 December 2026. The values stay
 // valid (a run that asks for one must not fail), so the only signal is this.
 describe('reportFormatDeprecation', () => {
-  it('names the date and the replacement for allure', () => {
+  it('names the removal date and the replacement for allure', () => {
     const message = reportFormatDeprecation('allure');
     expect(message).to.include('7 December 2026');
     expect(message).to.include('--report html or --report junit');
   });
 
-  it('names the date and the replacement for html-detailed', () => {
+  it('names the removal date and the replacement for html-detailed', () => {
     const message = reportFormatDeprecation('html-detailed');
     expect(message).to.include('7 December 2026');
     expect(message).to.include('--report html instead');

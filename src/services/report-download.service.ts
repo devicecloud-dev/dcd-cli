@@ -82,21 +82,21 @@ export interface ReportDownloadOptions extends DownloadOptions {
 }
 
 /**
- * The report formats retired on 7 December 2026, and what each one
- * does from that date. `dcd cloud` users are told by the API's submit message
- * and a notice; `dcd artifacts` fetches neither, so it prints this itself.
- * The values stay valid after the date: a run that asks for one must not fail.
+ * The report formats removed on 7 December 2026, and what each one does now.
+ * `dcd cloud` users are told by the API's submit message and a notice;
+ * `dcd artifacts` fetches neither, so it prints this itself. The values stay
+ * valid: a run that asks for one must not fail.
  */
 export function reportFormatDeprecation(
   report: string | undefined,
 ): string | undefined {
   switch (report) {
     case 'allure': {
-      return '--report allure is deprecated and will be removed on 7 December 2026. From that date runs get no Allure report. Use --report html or --report junit instead.';
+      return '--report allure was removed on 7 December 2026. Runs still run, but no Allure report is made. Use --report html or --report junit instead.';
     }
 
     case 'html-detailed': {
-      return '--report html-detailed is deprecated and will be removed on 7 December 2026. From that date it gives the standard HTML report. Use --report html instead.';
+      return '--report html-detailed was removed on 7 December 2026. It now gives the standard HTML report. Use --report html instead.';
     }
 
     default: {
@@ -105,11 +105,17 @@ export function reportFormatDeprecation(
   }
 }
 
+/** Printed instead of fetching an Allure report, which no longer exists. */
+export const ALLURE_SKIPPED_WARNING =
+  'Skipped the Allure report download: Allure reports were removed on 7 December 2026.';
+
 /** What one download attempt did; failures are warned about, not thrown. */
 export interface DownloadResult {
   error?: string;
   ok: boolean;
   path: string;
+  /** Nothing was fetched, on purpose (allure, removed 7 Dec 2026). */
+  skipped?: true;
   type: 'allure' | 'artifacts' | 'html' | 'junit';
 }
 
@@ -230,11 +236,12 @@ export class ReportDownloadService {
       }
 
       case 'allure': {
+        // Removed on 7 Dec 2026: the API makes no Allure report any more, and
+        // its download answers 410, so there is nothing to fetch. Not a
+        // failure, so a `dcd artifacts --report allure` step keeps exiting 0.
         const reportPath = path.resolve(process.cwd(), allurePath || 'report.html');
-        return this.downloadReport('allure', reportPath, {
-          ...downloadOptions,
-          warnLogger,
-        });
+        warnLogger?.(ALLURE_SKIPPED_WARNING);
+        return { ok: true, path: reportPath, skipped: true, type: 'allure' };
       }
 
       case 'html':
