@@ -57,12 +57,12 @@ export const artifactsCommand = defineCommand({
     report: {
       type: 'string',
       description:
-        'Download a test report in the specified format (options: junit, html, html-detailed, allure). allure and html-detailed are deprecated and will be removed on 7 December 2026.',
+        'Download a test report in the specified format (options: junit, html). html-detailed and allure were removed on 7 December 2026 and are still accepted: html-detailed downloads the standard HTML report and allure downloads nothing.',
     },
     'allure-path': {
       type: 'string',
       description:
-        'Custom file path for downloaded Allure report (default: ./report.html). Deprecated: Allure reports will be removed on 7 December 2026.',
+        'Ignored: Allure reports were removed on 7 December 2026, so there is nothing to save.',
     },
     'html-path': {
       type: 'string',

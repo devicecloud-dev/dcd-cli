@@ -98,6 +98,7 @@ function setup(
       uploads.push(filePath);
       return 'uploaded-binary-id';
     },
+    runtime: 'node',
     version: '9.9.9',
     ...deps,
   });
@@ -159,6 +160,7 @@ describe('the e2e device provider', () => {
     expect(start.headers).to.include({
       'x-app-api-key': 'key-from-env',
       'x-dcd-cli-version': '9.9.9',
+      'x-dcd-cli-runtime': 'node',
     });
     // Two reads until ready, then the engine twice (425, then 200). Nothing stopped.
     expect(api.calls.map((c) => `${c.method} ${c.path}`)).to.deep.equal([

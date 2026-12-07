@@ -9,11 +9,59 @@
 #   DCD_BETA          Set to any value to install the latest beta/prerelease (opt-in)
 #   DCD_INSTALL_DIR   Override install location (default: $HOME/.dcd/bin)
 #   DCD_DOWNLOAD_BASE Override the download host (default: https://get.devicecloud.dev)
+#   DCD_REQUIRE_SIGNATURE
+#                     Set to any value to refuse to install when the release
+#                     signature can't be checked (no openssl, or a release from
+#                     before releases were signed)
+#
+# Every release since FIRST_SIGNED (below) carries SHA256SUMS.sig, a signature
+# over its SHA256SUMS. When openssl is available, the installer checks it with
+# the P-256 keys below before trusting any checksum in SHA256SUMS. A signature
+# that doesn't verify always stops the install.
 #
 # The whole script is wrapped in main() and only invoked on the last line, so
 # a truncated download (curl | sh executes as it streams) runs nothing at all.
 
 set -eu
+
+# The first release published with SHA256SUMS.sig. A release at or above it
+# with no signature is refused; an older one installs with a warning. A
+# prerelease of this version counts as older.
+FIRST_SIGNED=5.17.0
+
+# >>> release keys >>>
+# P-256 public keys that sign releases: release-keys/*.pem in the dcd-cli
+# repo (test/unit/release-signature.test.ts checks these match). A beta key may
+# only sign a prerelease.
+release_key_pem() {
+  case "$1" in
+    stable-p256-a) printf '%s\n' \
+      '-----BEGIN PUBLIC KEY-----' \
+      'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7Iv4hlBLgONlWN0yT2EdgndGG/+U' \
+      'LTc9+6vTMugGeIFxCMzd4Da059Vu06I47NlruFeKaWAhj9R/66zVjs91Bg==' \
+      '-----END PUBLIC KEY-----' ;;
+    stable-p256-b) printf '%s\n' \
+      '-----BEGIN PUBLIC KEY-----' \
+      'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV89JSdgJbq1LWLOpOA3p1whizFjd' \
+      'RPaTiHKLd1im7oW8CXLSYRle46Mi6IpSjVeXrflQeXJpswWUFV60+275lQ==' \
+      '-----END PUBLIC KEY-----' ;;
+    beta-p256-a) printf '%s\n' \
+      '-----BEGIN PUBLIC KEY-----' \
+      'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8O2oBUy5wLgDZCJvdH74Han/HE4N' \
+      '5tWijNfL4kIoM3KEfpzGbcVo+i0/tdFF9Of7NdSzBKROdf1rBgAz8sB8UQ==' \
+      '-----END PUBLIC KEY-----' ;;
+    *) return 1 ;;
+  esac
+}
+
+release_key_scope() {
+  case "$1" in
+    stable-p256-a | stable-p256-b) printf 'stable\n' ;;
+    beta-p256-a) printf 'beta\n' ;;
+    *) return 1 ;;
+  esac
+}
+# <<< release keys <<<
 
 # Colours are on only for a real terminal: not when output is piped or logged
 # (CI), not when NO_COLOR is set (https://no-color.org), and not on a dumb
@@ -22,7 +70,7 @@ set -eu
 # output is the same text with no escape codes.
 setup_colors() {
   BOLD='' DIM='' GREEN='' YELLOW='' CYAN='' RESET=''
-  ERR_RED='' ERR_RESET=''
+  ERR_RED='' ERR_YELLOW='' ERR_RESET=''
   if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
     if [ -t 1 ]; then
       BOLD=$(printf '\033[1m')
@@ -34,6 +82,7 @@ setup_colors() {
     fi
     if [ -t 2 ]; then
       ERR_RED=$(printf '\033[31m')
+      ERR_YELLOW=$(printf '\033[33m')
       ERR_RESET=$(printf '\033[0m')
     fi
   fi
@@ -71,6 +120,12 @@ warn() {
   printf '%s!%s %s\n' "$YELLOW" "$RESET" "$1"
 }
 
+# Warnings about the download itself go to stderr, so a CI log that keeps only
+# stderr (or pipes stdout away) still shows them.
+warn_err() {
+  printf '  %s!%s %s\n' "$ERR_YELLOW" "$ERR_RESET" "$1" >&2
+}
+
 banner() {
   printf '\n  %sdcd%s %s·%s DeviceCloud installer\n' "$BOLD$CYAN" "$RESET" "$DIM" "$RESET"
 }
@@ -94,6 +149,111 @@ valid_version() {
     '' | *[!0-9A-Za-z.-]*) return 1 ;;
   esac
   printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+}
+
+# Prints the SHA-256 of a file in lowercase hex.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# Whether version $1 is at or above $2 (both X.Y.Z, $1 may have a prerelease
+# part). A prerelease of $2 counts as below it.
+version_at_least() {
+  vc_core=${1%%-*}
+  if [ "$vc_core" = "$2" ] && [ "$vc_core" != "$1" ]; then
+    return 1
+  fi
+  vc_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- $vc_core $2
+  IFS=$vc_ifs
+  if [ "$1" -ne "$4" ]; then [ "$1" -gt "$4" ]; return; fi
+  if [ "$2" -ne "$5" ]; then [ "$2" -gt "$5" ]; return; fi
+  [ "$3" -ge "$6" ]
+}
+
+# The signature could not be checked: refuse if DCD_REQUIRE_SIGNATURE is set,
+# otherwise warn and carry on with the SHA-256 check alone.
+signature_unchecked() {
+  if [ -n "${DCD_REQUIRE_SIGNATURE:-}" ]; then
+    err "Could not check the release signature: $1. Not installing, because DCD_REQUIRE_SIGNATURE is set."
+  fi
+  warn_err "Release signature not checked: $1. The SHA-256 checksum is still checked."
+}
+
+# Checks $work/sig (SHA256SUMS.sig, fetched with HTTP status $1) against
+# $work/sums for $version. Exits through err() when the signature is present
+# but wrong. Lines for other algorithms (the CLI also checks an ML-DSA-65
+# signature) and for keys this script doesn't know are skipped.
+check_release_signature() {
+  if [ "$1" = 404 ]; then
+    if version_at_least "$version" "$FIRST_SIGNED"; then
+      err "Release $version has no SHA256SUMS.sig. It may still be publishing, so try again in a few minutes. If this persists, don't install it: report it to DeviceCloud support."
+    fi
+    signature_unchecked "release $version is older than signed releases ($FIRST_SIGNED)"
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    signature_unchecked "openssl is not installed"
+    return 0
+  fi
+
+  printf 'dcd-cli-release/v1\nversion=%s\nsha256sums=%s\n' \
+    "$version" "$(sha256_of "$work/sums")" > "$work/message"
+
+  sv_first=1
+  sv_verified=''
+  while IFS= read -r sv_line || [ -n "$sv_line" ]; do
+    if [ "$sv_first" = 1 ]; then
+      [ "$sv_line" = 'dcd-cli-release-signature/v1' ] \
+        || err "SHA256SUMS.sig for $version is not a release signature file."
+      sv_first=0
+      continue
+    fi
+    # Only the characters the format allows, single spaces between fields:
+    # this also keeps the unquoted split below free of glob characters.
+    case "$sv_line" in
+      '' | ' '* | *' ' | *'  '* | *[!A-Za-z0-9+/=\ -]*)
+        err "SHA256SUMS.sig for $version has a malformed line." ;;
+    esac
+    # shellcheck disable=SC2086 # split the line into its three fields
+    set -- $sv_line
+    [ $# -eq 3 ] || err "SHA256SUMS.sig for $version has a malformed line."
+    [ "$1" = ecdsa-p256-sha256 ] || continue
+    sv_pem=$(release_key_pem "$2") || continue
+    sv_scope=$(release_key_scope "$2")
+    if [ "$sv_scope" = beta ]; then
+      case "$version" in
+        *-*) ;;
+        *) err "SHA256SUMS.sig for $version is signed with beta key $2, which can't sign a stable release." ;;
+      esac
+    fi
+    case "$3" in
+      *[!A-Za-z0-9+/=]*) err "SHA256SUMS.sig for $version has an invalid signature." ;;
+    esac
+    printf '%s\n' "$sv_pem" > "$work/key.pem"
+    printf '%s' "$3" | openssl base64 -d -A > "$work/sig.der" 2>/dev/null \
+      || err "SHA256SUMS.sig for $version has an invalid signature."
+    sv_size=$(wc -c < "$work/sig.der" | tr -d ' ')
+    if [ "$sv_size" -lt 8 ] || [ "$sv_size" -gt 72 ]; then
+      err "SHA256SUMS.sig for $version has an invalid signature."
+    fi
+    if ! openssl dgst -sha256 -verify "$work/key.pem" -signature "$work/sig.der" \
+        "$work/message" >/dev/null 2>&1; then
+      err "The signature from $2 does not match release $version. Don't install it: the release files may have been altered. Report it to DeviceCloud support."
+    fi
+    sv_verified="${sv_verified:+$sv_verified, }$2"
+  done < "$work/sig"
+
+  [ "$sv_first" = 0 ] || err "SHA256SUMS.sig for $version is empty."
+  [ -n "$sv_verified" ] \
+    || err "SHA256SUMS.sig for $version has no signature from a key this installer trusts. Download the latest installer and try again."
+  success "Release signature verified ${DIM}(${sv_verified})${RESET}"
 }
 
 # Find a dcd on PATH other than the one we just installed — usually a leftover
@@ -199,6 +359,7 @@ main() {
   # --- resolve version ---
   # Precedence: explicit DCD_VERSION pin > DCD_BETA opt-in > latest stable.
   step "Resolving version"
+  channel=pinned
   if [ -n "${DCD_VERSION:-}" ]; then
     version="$DCD_VERSION"
     detail "${CYAN}${version}${RESET} ${DIM}(pinned by DCD_VERSION)${RESET}"
@@ -234,48 +395,64 @@ main() {
     detail "${CYAN}${version}${RESET} ${DIM}(latest ${channel})${RESET}"
   fi
 
-  # Only a release version goes into the download URLs below.
+  # Only a release version goes into the download URLs below. The signed
+  # message names it without the v, so drop one here.
   valid_version "$version" \
     || err "Invalid version '$version'. Use a release version such as 5.0.0 or 5.0.0-beta.1."
+  version=${version#v}
+
+  # Stable is never a prerelease. latest.json goes by GitHub's prerelease flag,
+  # so don't let a mislabelled beta through as stable.
+  if [ "$channel" = stable ]; then
+    case "$version" in
+      *-*) err "The stable channel returned prerelease $version. Not installing it." ;;
+    esac
+  fi
+
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
+    || err "Need sha256sum or shasum to verify download"
 
   url="$DOWNLOAD_BASE/download/${version}/${asset}"
   sums_url="$DOWNLOAD_BASE/download/${version}/SHA256SUMS"
+  sig_url="$DOWNLOAD_BASE/download/${version}/SHA256SUMS.sig"
 
   step "Downloading dcd ${version} ${DIM}(${os_id}-${arch_id})${RESET}"
   detail "${DIM}from${RESET}  $url"
   detail_more "${DIM}to${RESET}    $INSTALL_DIR/dcd"
 
-  # --- download ---
+  # Everything is downloaded into one private directory, removed on exit.
   mkdir -p "$INSTALL_DIR"
-  tmp=$(mktemp "${TMPDIR:-/tmp}/dcd-XXXXXX")
-  trap 'rm -f "$tmp" "$tmp.sums"' EXIT
-  curl -fSL --progress-bar "$url" -o "$tmp" \
+  work=$(mktemp -d "${TMPDIR:-/tmp}/dcd-XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+
+  # --- release signature ---
+  # Checked before any checksum in SHA256SUMS is trusted.
+  curl -fsSL "$sums_url" -o "$work/sums" \
+    || err "Could not fetch checksums: $sums_url (if the release was just published, try again in a few minutes)"
+  sig_status=$(curl -sSL -o "$work/sig" -w '%{http_code}' "$sig_url") || sig_status=000
+  case "$sig_status" in
+    200 | 404) ;;
+    *) err "Could not fetch the release signature: $sig_url (HTTP $sig_status)" ;;
+  esac
+  check_release_signature "$sig_status"
+
+  # --- download ---
+  curl -fSL --progress-bar "$url" -o "$work/dcd" \
     || err "Download failed: $url"
   success "Downloaded"
 
   # --- verify checksum ---
-  curl -fsSL "$sums_url" -o "$tmp.sums" \
-    || err "Could not fetch checksums: $sums_url"
-  expected=$(grep -F "  ${asset}" "$tmp.sums" | awk '{print $1}' | head -n1)
+  expected=$(grep -F "  ${asset}" "$work/sums" | awk '{print $1}' | head -n1)
   [ -z "$expected" ] && err "SHA256SUMS has no entry for $asset"
-
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$tmp" | awk '{print $1}')
-  elif command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$tmp" | awk '{print $1}')
-  else
-    err "Need sha256sum or shasum to verify download"
-  fi
-
+  actual=$(sha256_of "$work/dcd")
   if [ "$expected" != "$actual" ]; then
     err "Checksum mismatch for $asset: expected $expected, got $actual"
   fi
   success "Checksum verified ${DIM}(SHA-256)${RESET}"
 
   # --- install ---
-  chmod +x "$tmp"
-  mv "$tmp" "$INSTALL_DIR/dcd"
-  trap - EXIT  # tmp has been moved; nothing to clean up
+  chmod +x "$work/dcd"
+  mv "$work/dcd" "$INSTALL_DIR/dcd"
 
   # --- PATH setup ---
   path_line="export PATH=\"$INSTALL_DIR:\$PATH\""

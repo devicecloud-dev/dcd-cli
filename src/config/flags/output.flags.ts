@@ -26,12 +26,12 @@ export const outputFlags = {
   'allure-path': {
     type: 'string',
     description:
-      'Custom file path for downloaded Allure report (requires --report allure, default: ./report.html). Deprecated: Allure reports will be removed on 7 December 2026.',
+      'Ignored: Allure reports were removed on 7 December 2026, so there is nothing to save. Still accepted, so existing pipelines keep working.',
   },
   'html-path': {
     type: 'string',
     description:
-      'Custom file path for the downloaded HTML report, a ZIP of report.html and its assets (requires --report html or html-detailed, default: ./report.zip)',
+      'Custom file path for the downloaded HTML report, a ZIP of report.html and its assets (requires --report html, default: ./report.zip)',
   },
   async: {
     type: 'boolean',
@@ -79,6 +79,6 @@ export const outputFlags = {
     type: 'string',
     alias: ['format'],
     description:
-      'Generate and download test reports in the specified format (options: junit, html, html-detailed, allure). allure and html-detailed are deprecated and will be removed on 7 December 2026: from that date html-detailed gives the standard HTML report and allure gives none, and runs still run.',
+      'Generate and download test reports in the specified format (options: junit, html). html-detailed and allure were removed on 7 December 2026 and are still accepted, so runs never fail: html-detailed gives the standard HTML report and allure gives none.',
   },
 } as const satisfies ArgsDef;

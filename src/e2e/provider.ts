@@ -24,6 +24,7 @@
  * `mobile({ device })`.
  */
 import { checkApiUrl } from '../utils/api-url.js';
+import type { CliRuntime } from '../utils/cli.js';
 
 /** What e2e asks for: one device for one worker slot of a run. */
 export interface E2eDeviceRequest {
@@ -137,6 +138,8 @@ export interface ProviderDeps {
   }) => Promise<string>;
   /** Sent as `x-dcd-cli-version`, so the API knows which provider version called. */
   version: string;
+  /** Sent as `x-dcd-cli-runtime`: what the test runner runs on, `bun` or `node`. */
+  runtime: CliRuntime;
   /** Between polls. */
   pollMs: number;
   /** How long a session may take to be ready: queued, starting, installing. */
@@ -276,6 +279,7 @@ export function createProvider(
             headers: {
               'x-app-api-key': apiKey,
               'x-dcd-cli-version': deps.version,
+              'x-dcd-cli-runtime': deps.runtime,
               'x-dcd-source': 'cli',
               ...(body === undefined
                 ? {}
