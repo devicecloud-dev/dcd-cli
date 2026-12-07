@@ -34,8 +34,9 @@ sha256sums=<the SHA-256 of SHA256SUMS, lowercase hex>
   binary before it trusts any checksum, and refuses a release that fails.
 - `install.sh` checks the P-256 signature with `openssl`, and `install.ps1`
   with .NET. If they can't check it (no `openssl`, or a release from before
-  5.17.0) they say so and fall back to the SHA-256 check. Set
-  `DCD_REQUIRE_SIGNATURE=1` to make them refuse instead.
+  5.17.0 that you pinned with `DCD_VERSION`) they say so and fall back to the
+  SHA-256 check. Set `DCD_REQUIRE_SIGNATURE=1` to make them refuse instead.
+  The latest stable or beta release always needs a valid signature.
 
 The public keys are in [`release-keys/`](release-keys/): `stable-*` keys sign
 releases, and `beta-*` keys sign prereleases only. To check a download by hand:
