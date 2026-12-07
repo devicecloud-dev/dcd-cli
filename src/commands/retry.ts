@@ -1,7 +1,8 @@
 /**
  * `dcd retry` — run tests again that already ran, without uploading anything.
  *
- * - `--upload-id <id>` retries every failed test in that upload.
+ * - `--upload-id <id>` retries every failed test in that upload. Any the API
+ *   can't retry are listed by result id; if none could be, the command fails.
  * - `--upload-id <id> --flow <name>` retries only the failed attempts of one
  *   flow (on every device it failed on).
  * - `--result-id <id>` retries exactly one result.
@@ -15,6 +16,8 @@ import * as path from 'node:path';
 import { apiFlags } from '../config/flags/api.flags.js';
 import { jsonFlag } from '../config/flags/output.flags.js';
 import { ApiGateway } from '../gateways/api-gateway.js';
+import { deviceFromResultRow } from '../services/results-polling.service.js';
+import type { AuthContext } from '../types/domain/auth.types.js';
 import type { components } from '../types/generated/schema.types.js';
 import { resolveAuth } from '../utils/auth.js';
 import { CliError, logger } from '../utils/cli.js';
@@ -26,12 +29,51 @@ type ResultRow = components['schemas']['TResultResponse'];
 
 /** One test the command retried, and the result that now runs it. */
 export interface RetriedTest {
+  /** The device and OS version the test ran on, when the upload says. */
+  device?: string;
   /** The flow file, as the upload names it. Absent for `--result-id`. */
   name?: string;
   /** The result that was retried. */
   resultId: number;
   /** The new result created by the retry. */
   retryResultId?: number;
+}
+
+/** A failed test in the upload that the API couldn't retry. */
+export interface NotRetriedTest {
+  device?: string;
+  name: string;
+  /** Its latest attempt, still failed. `--result-id` with it shows why. */
+  resultId: number;
+}
+
+/** The device a result ran on as one label, e.g. `iPhone 16 18`, if known. */
+export function deviceLabel(row: ResultRow): string | undefined {
+  const device = deviceFromResultRow(row);
+  const label = [device?.name, device?.osVersion].filter(Boolean).join(' ');
+  return label || undefined;
+}
+
+/**
+ * How many failed tests an upload retry skipped. The API retries what it can
+ * and reports the rest only in its message ("Retried 2 failed test(s); 1
+ * could not be retried"), so that is where the count comes from.
+ */
+export function notRetriedCountFrom(message: string | undefined): number {
+  const match = /(\d+) could not be retried/.exec(message ?? '');
+  return match ? Number(match[1]) : 0;
+}
+
+/**
+ * The failed tests an upload retry left behind: after the retry, any test
+ * whose newest attempt is still FAILED is one the API couldn't retry, since
+ * every retried test now has a newer, pending attempt (or was reset to
+ * pending, for a flow later in an `executionOrder` sequence).
+ */
+export function failedTestsLeft(rows: ResultRow[]): NotRetriedTest[] {
+  return latestAttempts(rows)
+    .filter((row) => row.status === 'FAILED')
+    .map((row) => ({ device: deviceLabel(row), name: row.test_file_name, resultId: row.id }));
 }
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -138,21 +180,68 @@ function parseResultId(value: string): number {
   return id;
 }
 
-function render(retried: RetriedTest[], uploadId: string | undefined): string[] {
-  const count = retried.length;
-  const lines = [
-    ui.section('Retry'),
-    ui.branch([ui.success(`Retried ${count} test${count === 1 ? '' : 's'}`)]),
-  ];
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
 
-  const rows: Field[] = retried.map((test) => [
-    test.name ?? `result ${test.resultId}`,
-    test.retryResultId === undefined
-      ? colors.dim('retrying')
-      : `new result ${formatId(String(test.retryResultId))}`,
-  ]);
-  if (rows.length > 0) lines.push(ui.branch(ui.fields(rows)));
+/**
+ * A test's label: its flow file and, when known, its device, so the same flow
+ * retried on two devices reads as two different rows.
+ */
+function testLabel(test: { device?: string; name?: string; resultId: number }): string {
+  const name = test.name ?? `result ${test.resultId}`;
+  return test.device ? `${name} · ${test.device}` : name;
+}
 
+/** Plain-text lines naming each test that wasn't retried, for an error. */
+function listNotRetried(tests: NotRetriedTest[]): string {
+  const shown = tests.slice(0, MAX_LISTED).map((test) => `  result ${test.resultId}  ${testLabel(test)}`);
+  if (tests.length > MAX_LISTED) shown.push(`  …and ${tests.length - MAX_LISTED} more`);
+  return shown.join('\n');
+}
+
+/** What a retry did, as the human output shows it and `--json` prints it. */
+interface RetryOutcome {
+  /** Absent when the upload's results couldn't be read to name them. */
+  notRetried?: NotRetriedTest[];
+  notRetriedCount: number;
+  retried: RetriedTest[];
+  retriedCount: number;
+  uploadId?: string;
+}
+
+function render({ notRetried, notRetriedCount, retried, retriedCount, uploadId }: RetryOutcome): string[] {
+  // An upload retry gets only a count back; the other modes name each test.
+  const rows = [ui.success(`Retried ${plural(retriedCount, retried.length > 0 ? 'test' : 'failed test')}`)];
+  rows.push(
+    ...ui.fields(
+      retried.map((test): Field => [
+        testLabel(test),
+        test.retryResultId === undefined
+          ? colors.dim('retrying')
+          : `new result ${formatId(String(test.retryResultId))}`,
+      ]),
+    ),
+  );
+
+  if (notRetriedCount > 0) {
+    const listed = notRetried ?? [];
+    rows.push(
+      ui.warn(
+        `${plural(notRetriedCount, 'failed test')} could not be retried. Retry ${
+          notRetriedCount === 1 ? 'it' : 'each'
+        } with --result-id to see why${listed.length > 0 ? ':' : '.'}`,
+      ),
+      ...ui.fields(
+        listed
+          .slice(0, MAX_LISTED)
+          .map((test): Field => [testLabel(test), `result ${formatId(String(test.resultId))}`]),
+      ),
+    );
+    if (listed.length > MAX_LISTED) rows.push(colors.dim(`…and ${listed.length - MAX_LISTED} more`));
+  }
+
+  const lines = [ui.section('Retry'), ui.branch(rows)];
   if (uploadId) {
     lines.push('', ui.note(`Follow it with: dcd status --upload-id ${uploadId}`));
   }
@@ -244,6 +333,8 @@ async function retryMain({
 
   let retried: RetriedTest[];
   let retriedCount: number;
+  let notRetried: NotRetriedTest[] | undefined;
+  let notRetriedCount = 0;
 
   if (singleResult !== undefined) {
     const response = await ApiGateway.retryTest(apiUrl, auth, { resultId: singleResult });
@@ -253,6 +344,23 @@ async function retryMain({
     const response = await ApiGateway.retryTest(apiUrl, auth, { uploadId });
     retriedCount = response.retriedCount ?? 0;
     retried = [];
+    notRetriedCount = notRetriedCountFrom(response.message);
+    if (notRetriedCount > 0) {
+      notRetried = await readFailedTestsLeft(apiUrl, auth, uploadId as string);
+    }
+
+    if (retriedCount === 0 && notRetriedCount > 0) {
+      const which =
+        notRetriedCount === 1
+          ? `The failed test in upload ${uploadId} could not be retried. Retry it`
+          : `None of the ${notRetriedCount} failed tests in upload ${uploadId} could be retried. Retry one`;
+      throw new CliError(
+        `${which} with --result-id to see why${
+          notRetried && notRetried.length > 0 ? `:\n${listNotRetried(notRetried)}` : '.'
+        }`,
+      );
+    }
+
     if (retriedCount === 0) {
       if (json) {
         logger.json({ retried: [], retriedCount: 0, uploadId });
@@ -272,7 +380,12 @@ async function retryMain({
     for (const row of failed) {
       try {
         const response = await ApiGateway.retryTest(apiUrl, auth, { resultId: row.id });
-        retried.push({ name: row.test_file_name, resultId: row.id, retryResultId: response.id });
+        retried.push({
+          device: deviceLabel(row),
+          name: row.test_file_name,
+          resultId: row.id,
+          retryResultId: response.id,
+        });
       } catch (error) {
         if (retried.length === 0) throw error;
         const done = retried.map((test) => `${test.resultId} → ${test.retryResultId ?? '?'}`).join(', ');
@@ -286,20 +399,38 @@ async function retryMain({
   }
 
   if (json) {
-    logger.json({ retried, retriedCount, uploadId });
+    // The not-retried fields appear only when the API skipped a test.
+    logger.json({
+      retried,
+      retriedCount,
+      notRetried,
+      notRetriedCount: notRetriedCount > 0 ? notRetriedCount : undefined,
+      uploadId,
+    });
     return;
   }
 
-  const lines =
-    retried.length > 0
-      ? render(retried, uploadId)
-      : [
-          ui.section('Retry'),
-          ui.branch([ui.success(`Retried ${retriedCount} failed test${retriedCount === 1 ? '' : 's'}`)]),
-          '',
-          ui.note(`Follow it with: dcd status --upload-id ${uploadId}`),
-        ];
-  for (const line of lines) logger.log(line);
+  for (const line of render({ notRetried, notRetriedCount, retried, retriedCount, uploadId })) {
+    logger.log(line);
+  }
+}
+
+/**
+ * Name the failed tests an upload retry skipped, by reading the upload's
+ * results again. Only for the message: the retry has already happened, so a
+ * failed read leaves the tests unnamed rather than failing the command.
+ */
+async function readFailedTestsLeft(
+  apiUrl: string,
+  auth: AuthContext,
+  uploadId: string,
+): Promise<NotRetriedTest[] | undefined> {
+  try {
+    const { results } = await ApiGateway.getResultsForUpload(apiUrl, auth, uploadId);
+    return failedTestsLeft(results ?? []);
+  } catch {
+    return undefined;
+  }
 }
 
 export default retryCommand;
