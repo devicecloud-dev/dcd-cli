@@ -121,10 +121,13 @@ The tools that take a local path read and write only inside the folder the serve
 | `dcd_download_artifacts` | Download a run's artifacts/report to disk, inside the working directory |
 | `dcd_get_team_settings` | Read your team's settings: concurrency, test runtime, integrations and more |
 | `dcd_run_cloud_test` | Submit a flow to run on the cloud (**billable**) |
+| `dcd_retry_test` | Retry a run's failed tests: all of them, one flow or one result (free) |
 
 By default `dcd_run_cloud_test` is async: it returns an `uploadId` immediately, which you poll with `dcd_get_status`. Pass `wait: true` (bounded by `waitTimeoutSeconds`) to block until completion, or `dryRun: true` to preview the flows without submitting.
 
-**Read-only mode.** `dcd_run_cloud_test` consumes test minutes, so it is annotated as non-read-only/destructive (clients can prompt before calling it). To hide it entirely, which is recommended for autonomous or untrusted agents, add `--read-only` after `mcp` in the args (or pass it to `dcd mcp install`), or set `DCD_MCP_READONLY=1` in `env`.
+`dcd_retry_test` does what [`dcd retry`](https://docs.devicecloud.dev/cli-reference/retry) does: give it an `uploadId` to retry every failed test in that run, an `uploadId` and a `flow` to retry one flow, or a `resultId` to retry one result. The retries run in the same upload, so you follow them with `dcd_get_status` too.
+
+**Read-only mode.** `dcd_run_cloud_test` consumes test minutes, so it is annotated as non-read-only/destructive (clients can prompt before calling it). `dcd_retry_test` is free but also starts tests, so it is annotated as non-read-only. To hide both, which is recommended for autonomous or untrusted agents, add `--read-only` after `mcp` in the args (or pass it to `dcd mcp install`), or set `DCD_MCP_READONLY=1` in `env`.
 
 ### `dcd-mcp`
 
