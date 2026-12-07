@@ -48,12 +48,7 @@ describe('dcd_retry_test', () => {
         url: String(input),
       };
       // runTool also flushes telemetry through fetch; only API calls count.
-      let isApiCall = false;
-      try {
-        isApiCall = new URL(call.url).origin === apiOrigin;
-      } catch {
-        isApiCall = false;
-      }
+      const isApiCall = URL.canParse(call.url) && new URL(call.url).origin === apiOrigin;
       if (!isApiCall) return new Response('{}', { status: 200 });
       calls.push(call);
       const { body, status } = route(call);
