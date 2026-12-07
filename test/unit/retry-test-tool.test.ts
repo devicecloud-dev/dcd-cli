@@ -39,6 +39,7 @@ describe('dcd_retry_test', () => {
 
   /** Answer the API's requests with `route`, recording what was sent. */
   const stubFetch = (route: Route) => {
+    const apiOrigin = new URL(API).origin;
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       const call: Call = {
         body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
@@ -47,7 +48,13 @@ describe('dcd_retry_test', () => {
         url: String(input),
       };
       // runTool also flushes telemetry through fetch; only API calls count.
-      if (!call.url.startsWith(API)) return new Response('{}', { status: 200 });
+      let isApiCall = false;
+      try {
+        isApiCall = new URL(call.url).origin === apiOrigin;
+      } catch {
+        isApiCall = false;
+      }
+      if (!isApiCall) return new Response('{}', { status: 200 });
       calls.push(call);
       const { body, status } = route(call);
       return new Response(JSON.stringify(body), { status });
