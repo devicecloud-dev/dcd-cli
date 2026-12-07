@@ -61,13 +61,13 @@ export function registerDownloadArtifacts(server: McpServer): void {
           .enum(['junit', 'allure', 'html'])
           .optional()
           .describe(
-            'Also download a formatted report of this type. allure is deprecated and will be removed on 7 December 2026; prefer junit or html.',
+            'Also download a formatted report of this type: junit or html. allure was removed on 7 December 2026 and downloads nothing; it is still accepted.',
           ),
         reportPath: z
           .string()
           .optional()
           .describe(
-            'Where to write the report, inside the working directory (default ./report.xml for junit, ./report.html for allure, ./report.zip for html, which is a ZIP of report.html and its assets)',
+            'Where to write the report, inside the working directory (default ./report.xml for junit, ./report.zip for html, which is a ZIP of report.html and its assets)',
           ),
       },
       // It writes local files (nothing in the cloud), and never over one it did not write.
@@ -112,8 +112,8 @@ export function registerDownloadArtifacts(server: McpServer): void {
         });
         if (existsSync(artifactsPath)) markWritten(artifactsPath);
 
-        // The HTML report is a ZIP of report.html plus assets; Allure's is a
-        // single HTML file.
+        // The HTML report is a ZIP of report.html plus assets. allure writes
+        // nothing (removed 7 Dec 2026).
         if (args.report && reportPath) {
           await service.downloadReports({
             apiUrl,
