@@ -647,4 +647,125 @@ describe('the e2e device provider', () => {
       expect(api.calls).to.have.length(3);
     });
   });
+
+  /**
+   * `dcd cloud --framework e2e`: DeviceCloud runs e2e itself, on a runner
+   * beside a device that is already up, and says so in the run's environment.
+   */
+  describe('in a run DeviceCloud hosts', () => {
+    const lease = {
+      daemon: { authToken: 'local-token', baseUrl: 'http://127.0.0.1:41873' },
+      deviceId: 'emulator-5554',
+      id: 'result-4711',
+      v: 1,
+    };
+    const hosted = (value: unknown = lease) => ({
+      DCD_E2E_HOSTED: '1',
+      DCD_E2E_LEASE: typeof value === 'string' ? value : JSON.stringify(value),
+    });
+
+    it("hands e2e the run's own device: no key, no upload, no session", async () => {
+      const { api, provider, uploads } = setup({}, { appBinaryId: 'binary-1' });
+      const req = request({ env: hosted() });
+
+      expect(await provider.acquire(req)).to.deep.equal({
+        daemon: { authToken: 'local-token', baseUrl: 'http://127.0.0.1:41873' },
+        deviceId: 'emulator-5554',
+        id: 'result-4711',
+      });
+      expect(api.calls).to.deep.equal([]);
+      expect(uploads).to.deep.equal([]);
+      expect(req.lines.join(' ')).to.include('result-4711');
+    });
+
+    it('is told by the device alone, too', async () => {
+      const { api, provider } = setup({});
+      const { DCD_E2E_LEASE } = hosted();
+
+      const got = await provider.acquire(request({ env: { DCD_E2E_LEASE } }));
+
+      expect(got.id).to.equal('result-4711');
+      expect(api.calls).to.deep.equal([]);
+    });
+
+    it('tells e2e the build is installed when the target names one, and uploads nothing', async () => {
+      const { api, provider, uploads } = setup({});
+
+      const got = await provider.acquire(
+        request({
+          app: 'com.example.app',
+          appPath: '/builds/app.apk',
+          env: hosted(),
+        }),
+      );
+
+      expect(got.installedApp).to.equal('com.example.app');
+      expect(uploads).to.deep.equal([]);
+      expect(api.calls).to.deep.equal([]);
+    });
+
+    it('still needs the bundle id beside a target build', async () => {
+      const { provider } = setup({});
+      const error = await rejection(
+        provider.acquire(
+          request({ appPath: '/builds/app.apk', env: hosted() }),
+        ),
+      );
+      expect(error.message).to.include('app.bundleId');
+    });
+
+    it('never starts a session of its own when the device is missing or unreadable', async () => {
+      const broken: Array<[Record<string, string>, RegExp]> = [
+        [{ DCD_E2E_HOSTED: '1' }, /was given no device/],
+        [hosted('{ not json'), /DCD_E2E_LEASE is not JSON/],
+        [hosted('null'), /reads v 1/],
+        [hosted({ ...lease, v: 2 }), /reads v 1/],
+        [hosted({ ...lease, id: '' }), /missing its id, deviceId or daemon/],
+        [hosted({ ...lease, deviceId: undefined }), /missing its id/],
+        [hosted({ ...lease, daemon: { baseUrl: 'http://127.0.0.1:1' } }), /missing its id/],
+        [
+          hosted({ ...lease, daemon: { authToken: 't', baseUrl: 'file:///etc' } }),
+          /missing its id/,
+        ],
+      ];
+      for (const [env, said] of broken) {
+        const { api, provider } = setup(happyRoutes());
+        const error = await rejection(
+          // A key is there: it must not be used to lease a second device.
+          provider.acquire(
+            request({ env: { DEVICE_CLOUD_API_KEY: 'key-from-env', ...env } }),
+          ),
+        );
+        expect(error.message, JSON.stringify(env)).to.match(said);
+        expect(api.calls, JSON.stringify(env)).to.deep.equal([]);
+      }
+    });
+
+    it("leaves the device alone on release: it is the runner's", async () => {
+      const { api, provider } = setup({});
+      await provider.release(
+        { id: 'result-4711' },
+        { env: hosted(), log: () => {}, signal: new AbortController().signal },
+      );
+      expect(api.calls).to.deep.equal([]);
+    });
+
+    it("says where the video is when e2e's own is asked for", async () => {
+      const { api, provider } = setup({});
+      const error = await rejection(
+        provider.record(
+          { id: 'result-4711' },
+          {
+            attemptId: 'attempt-1',
+            env: hosted(),
+            runId: 'run-1',
+            signal: new AbortController().signal,
+            targetName: 'android',
+          },
+        ),
+      );
+      expect(error.message).to.include("the video is on the test's result");
+      expect(api.calls).to.deep.equal([]);
+    });
+  });
 });

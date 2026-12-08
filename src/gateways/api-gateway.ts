@@ -1141,6 +1141,55 @@ export const ApiGateway = {
   },
 
   /**
+   * Submits an e2e run that references an already-uploaded project zip
+   * (`POST /uploads/submitE2eTest`). The answer has the flow submit's shape,
+   * and the API answers a repeat of the same submission with the run it
+   * already created, so `submitWithRetry` applies here too. A 404 means the
+   * API predates e2e: there is nothing to fall back to.
+   */
+  async submitE2eTest(
+    baseUrl: string,
+    auth: AuthContext,
+    body: Record<string, unknown>,
+  ) {
+    const url = `${baseUrl}/uploads/submitE2eTest`;
+    try {
+      const res = await fetch(url, {
+        body: JSON.stringify(body),
+        headers: {
+          'content-type': 'application/json',
+          ...auth.headers,
+        },
+        method: 'POST',
+        signal: AbortSignal.timeout(this.submitAttemptTimeoutMs),
+      });
+      if (!res.ok) {
+        await this.handleApiError(res, 'Failed to submit e2e tests');
+      }
+
+      return await parseJsonResponse<{
+        message?: string;
+        results?: components['schemas']['IDBResult'][];
+      }>(res, 'Failed to submit e2e tests');
+    } catch (error) {
+      if (error instanceof TypeError && error.message === 'fetch failed') {
+        throw this.enhanceFetchError(error, url);
+      }
+
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        const timeout = new Error(
+          `Failed to submit e2e tests: no response from the API within ${this.submitAttemptTimeoutMs / 1000}s`,
+          { cause: error },
+        );
+        timeout.name = 'SubmitTimeoutError';
+        throw timeout;
+      }
+
+      throw error;
+    }
+  },
+
+  /**
    * Retry tests that already ran (`POST /uploads/retryTest`). Give a
    * `resultId` to retry that one result (the answer carries the new result's
    * `id`), or an `uploadId` to retry every failed test in the upload (the

@@ -18,6 +18,13 @@
  * one video for the whole session, finished when the session ends, so no
  * per-test file exists when the test does.
  *
+ * A run that DeviceCloud itself hosts (`dcd cloud --framework e2e`) is the
+ * exception to all of that. There e2e runs on a DeviceCloud runner, beside a
+ * device that is already up with the build installed, and the runner says so
+ * in the run's environment (`DCD_E2E_LEASE`). The provider then hands e2e
+ * that device and starts, bills and stops nothing, so one config serves both
+ * ways of running.
+ *
  * The types below describe e2e's provider contract (`DeviceProvider` in
  * `@e2e-dev/mobile`) by shape, for the fields this provider uses, so the
  * package does not depend on e2e. An object of this type can be passed to
@@ -235,6 +242,75 @@ function connection(
   return { apiKey, apiUrl: check.origin };
 }
 
+/**
+ * Set by a DeviceCloud runner for a run it hosts: `DCD_E2E_HOSTED` is `1`,
+ * and `DCD_E2E_LEASE` is the device as JSON,
+ * `{ "v": 1, "id", "deviceId", "daemon": { "baseUrl", "authToken" } }`.
+ */
+const HOSTED_FLAG = 'DCD_E2E_HOSTED';
+const HOSTED_LEASE = 'DCD_E2E_LEASE';
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Whether DeviceCloud hosts this run, so its device is the runner's to start and stop. */
+const isHosted = (env: Env): boolean =>
+  env[HOSTED_FLAG] === '1' || Boolean(env[HOSTED_LEASE]);
+
+/**
+ * The device a hosted run was given, or undefined for a run that is not
+ * hosted. A hosted run without a usable device is an error, never a reason to
+ * start a session: that would bill a second device for a test that already
+ * has one.
+ */
+export function hostedLease(env: Env): E2eDeviceLease | undefined {
+  if (!isHosted(env)) return undefined;
+  const raw = env[HOSTED_LEASE];
+  if (!raw) {
+    throw new Error(
+      `DeviceCloud: this run is hosted by DeviceCloud (${HOSTED_FLAG} is set) but was given no device (${HOSTED_LEASE} is not). The runner sets both; do not set either yourself.`,
+    );
+  }
+
+  let lease: {
+    daemon?: { authToken?: unknown; baseUrl?: unknown };
+    deviceId?: unknown;
+    id?: unknown;
+    v?: unknown;
+  } | null;
+  try {
+    lease = JSON.parse(raw) as typeof lease;
+  } catch {
+    throw new Error(`DeviceCloud: ${HOSTED_LEASE} is not JSON.`);
+  }
+
+  const text = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0;
+  if (typeof lease !== 'object' || lease === null || lease.v !== 1) {
+    throw new Error(
+      `DeviceCloud: ${HOSTED_LEASE} is not a device this version of @devicecloud.dev/dcd can read (it reads v 1). Update @devicecloud.dev/dcd in the project.`,
+    );
+  }
+
+  const { daemon, deviceId, id } = lease;
+  if (
+    !text(id) ||
+    !text(deviceId) ||
+    !text(daemon?.authToken) ||
+    !text(daemon?.baseUrl) ||
+    !/^https?:\/\//.test(daemon.baseUrl)
+  ) {
+    throw new Error(
+      `DeviceCloud: ${HOSTED_LEASE} is missing its id, deviceId or daemon.`,
+    );
+  }
+
+  return {
+    daemon: { authToken: daemon.authToken, baseUrl: daemon.baseUrl },
+    deviceId,
+    id,
+  };
+}
+
 /** A locale as the API takes it, `en_US`, from that or `en-US`. */
 const LOCALE = /^[a-z]{2,3}_[A-Z]{2}$/;
 
@@ -360,6 +436,18 @@ export function createProvider(
         );
       }
 
+      // Hosted by DeviceCloud: the runner's device, with the run's build
+      // already on it. No key, no upload, no session.
+      const hosted = hostedLease(request.env);
+      if (hosted) {
+        request.log(`using the device of this DeviceCloud run (${hosted.id})`);
+        return {
+          ...hosted,
+          // As below: the build is installed, so e2e installs nothing.
+          ...(request.appPath ? { installedApp: request.app } : {}),
+        };
+      }
+
       const { apiKey, apiUrl } = connection(options, request.env, request.log);
       const api = client(apiKey, apiUrl);
       const binaryUploadId = await binaryFor(request, apiKey, apiUrl);
@@ -478,6 +566,17 @@ export function createProvider(
     name: 'devicecloud',
 
     async record(lease, context) {
+      // A hosted run has no session page to link to. DeviceCloud records the
+      // device itself and the video is on the result, so the runner turns
+      // e2e's own video off and this is never reached. Should that change,
+      // the attempt fails here and says why, rather than report a link to
+      // nothing.
+      if (isHosted(context.env)) {
+        throw new Error(
+          "DeviceCloud: e2e's own video is not available in a run DeviceCloud hosts. The device is recorded for you: the video is on the test's result.",
+        );
+      }
+
       // The test starts once this returns: from now on is its part.
       const startedAt = new Date(now()).toISOString();
       let page = pages.get(lease.id);
@@ -518,6 +617,9 @@ export function createProvider(
     },
 
     async release(lease, context) {
+      // The runner's device: it is the runner's to tear down.
+      if (isHosted(context.env)) return;
+
       const { apiKey, apiUrl } = connection(options, context.env, context.log);
       const stopped = await client(apiKey, apiUrl)(
         'DELETE',

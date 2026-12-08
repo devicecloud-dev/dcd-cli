@@ -4,6 +4,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  FRAMEWORK_OPTIONS,
   RETIRED_RUNNER_TYPES,
   RUNNER_TYPE_OPTIONS,
 } from '../../config/flags/execution.flags.js';
@@ -32,6 +33,8 @@ import { toPortableRelativePath } from '../../utils/paths.js';
 import { getConsoleUrl } from '../../utils/styling.js';
 import { getContext, logStderr } from '../context.js';
 import { jsonResult, runTool } from '../helpers.js';
+import { ENV_ALLOW_VAR } from '../host-env.js';
+import { runE2eCloudTool } from './run-cloud-test-e2e.js';
 
 const SUPPORTED_APP_EXTENSIONS = ['.apk', '.app', '.zip'];
 const POLL_INTERVAL_MS = 10_000;
@@ -80,11 +83,30 @@ export function registerRunCloudTest(server: McpServer): void {
         'Consumes test minutes (billable). Provide a flowFile plus either appFile (a local .apk/.app/.zip) or appBinaryId (a previously uploaded binary). ' +
         'Defaults to async: returns { uploadId, consoleUrl, status: "PENDING", tests } immediately — poll dcd_get_status with the uploadId. ' +
         'Set wait: true to block until the run finishes (bounded by waitTimeoutSeconds). ' +
-        'Set dryRun: true to preview which flows would run without submitting.',
+        'Set dryRun: true to preview which flows would run without submitting. ' +
+        '[experimental] Set framework: "e2e" to run an e2e (github.com/e2e-inc/e2e) project instead: flowFile is then the project folder (or a test file or folder inside it), each test runs on a device of its own, and maestroVersion, configFile and excludeFlows are refused.',
       inputSchema: {
         flowFile: z
           .string()
           .describe('Path to a Maestro flow .yaml/.yml file, or a directory of flows'),
+        framework: z
+          .enum(FRAMEWORK_OPTIONS)
+          .optional()
+          .describe(
+            '[experimental] What runs the tests: "maestro" (the default) or "e2e". With "e2e", flowFile is the e2e project: its folder, or a test file or folder inside it. The project needs a package-lock.json and its dependencies installed.',
+          ),
+        target: z
+          .string()
+          .optional()
+          .describe(
+            'With framework "e2e": the target of the e2e config to run, by name. Needed when the config has more than one and none is named after the platform of the app.',
+          ),
+        envFromHost: z
+          .array(z.string())
+          .optional()
+          .describe(
+            `With framework "e2e": names of environment variables to pass to the run from this MCP server's own environment, so a secret such as a model key is never written into a tool call. Only names listed in the server's ${ENV_ALLOW_VAR} setting can be passed.`,
+          ),
         appFile: z
           .string()
           .optional()
@@ -153,6 +175,15 @@ export function registerRunCloudTest(server: McpServer): void {
       runTool('dcd_run_cloud_test', async (telemetryExtra) => {
         if (args.appFile && args.appBinaryId) {
           throw new Error('Provide only one of appFile or appBinaryId, not both.');
+        }
+
+        // An e2e run is its own path from here: nothing below runs for it.
+        if (args.framework === 'e2e') {
+          return runE2eCloudTool(args, telemetryExtra);
+        }
+
+        if (args.target !== undefined || args.envFromHost !== undefined) {
+          throw new Error('target and envFromHost need framework "e2e".');
         }
 
         const { apiUrl, auth } = await getContext();

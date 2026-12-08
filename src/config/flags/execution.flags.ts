@@ -11,6 +11,12 @@ export const RUNNER_TYPE_OPTIONS = ['default', 'm4', 'm1', 'cpu1'] as const;
 export const RETIRED_RUNNER_TYPES = ['gpu1'] as const;
 
 /**
+ * What runs the tests. Maestro when `--framework` is not passed: the flag has
+ * no default on purpose, so a Maestro run's options are what they always were.
+ */
+export const FRAMEWORK_OPTIONS = ['maestro', 'e2e'] as const;
+
+/**
  * Test execution and flow management flags
  */
 export const executionFlags = {
@@ -40,6 +46,11 @@ export const executionFlags = {
     type: 'string',
     description: 'The path to the flow file or folder containing your flows',
   },
+  framework: {
+    type: 'string',
+    description:
+      '[experimental] The test framework to run (options: maestro, e2e). Maestro when not passed. With e2e, give the e2e project in place of the flows: its folder, or a test file or folder inside it. The project needs an npm lockfile (package-lock.json) and its dependencies installed, because its own e2e lists the tests. Each test runs on a device of its own (a serial group shares one). Maestro-only flags are refused.',
+  },
   'include-tags': {
     type: 'string',
     description:
@@ -67,5 +78,11 @@ export const executionFlags = {
     default: 'default',
     description:
       '[experimental] The type of runner to use (options: default, m4, m1, cpu1) - note: anything other than default or cpu1 will incur premium pricing tiers. See https://docs.devicecloud.dev/configuration/runner-type for more information.',
+  },
+  target: {
+    type: 'string',
+    description:
+      '[experimental] With --framework e2e: the target of the e2e config to run, by name. Needed when the config has more than one and none is named after the platform of the app (android or ios).',
+    valueHint: 'name',
   },
 } as const satisfies ArgsDef;
