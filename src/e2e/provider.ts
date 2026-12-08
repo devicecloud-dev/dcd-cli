@@ -368,6 +368,8 @@ export function createProvider(
         'POST',
         '/device/sessions',
         {
+          // The session runs this exact version: the client works with no other.
+          agentDeviceVersion: request.agentDeviceVersion,
           clientLabel: 'e2e',
           platform: request.platform,
           ...(binaryUploadId ? { binaryUploadId } : {}),
@@ -451,9 +453,12 @@ export function createProvider(
           engine.agentDeviceVersion &&
           engine.agentDeviceVersion !== request.agentDeviceVersion
         ) {
-          // Same wire protocol; said so that a difference can be read off a report.
-          request.log(
-            `the device runs agent-device ${engine.agentDeviceVersion}, this e2e ${request.agentDeviceVersion}`,
+          // The client refuses a daemon of another protocol and misreads one of
+          // another release, so a session on the wrong version is stopped now,
+          // not billed until a test fails. A DeviceCloud API or runner from
+          // before sessions took a version runs its own.
+          throw new Error(
+            `DeviceCloud: session ${session.id} runs agent-device ${engine.agentDeviceVersion}, and this e2e needs ${request.agentDeviceVersion}. The session was stopped.`,
           );
         }
 

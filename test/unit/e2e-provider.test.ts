@@ -55,7 +55,7 @@ const session = (state: string, extra: Record<string, unknown> = {}) => ({
 });
 const engine = {
   engine: {
-    agentDeviceVersion: '0.21.36',
+    agentDeviceVersion: '0.21.45',
     daemon: {
       authToken: 'daemon-token',
       baseUrl: 'https://relay.example/engine/7/agent-device',
@@ -110,7 +110,7 @@ function request(
 ): E2eDeviceRequest & { lines: string[] } {
   const lines: string[] = [];
   return {
-    agentDeviceVersion: '0.21.37',
+    agentDeviceVersion: '0.21.45',
     env: { DEVICE_CLOUD_API_KEY: 'key-from-env' },
     lines,
     log: (line) => lines.push(line),
@@ -152,6 +152,7 @@ describe('the e2e device provider', () => {
     expect(start.method).to.equal('POST');
     expect(start.path).to.equal('/device/sessions');
     expect(start.body).to.deep.equal({
+      agentDeviceVersion: '0.21.45',
       binaryUploadId: 'binary-1',
       clientLabel: 'e2e',
       maxDurationMin: 15,
@@ -172,9 +173,6 @@ describe('the e2e device provider', () => {
     ]);
     expect(req.lines).to.include(
       'watch at https://console.example/device/brave-teal-otter',
-    );
-    expect(req.lines.some((l) => l.includes('agent-device 0.21.36'))).to.equal(
-      true,
     );
   });
 
@@ -343,6 +341,53 @@ describe('the e2e device provider', () => {
       'e2e is not enabled for this organization.',
     );
     expect(error.message).to.include('LIVE_ENGINE_NOT_ENABLED');
+    expect(api.calls.at(-1)).to.include({
+      method: 'DELETE',
+      path: '/device/sessions/brave-teal-otter',
+    });
+  });
+
+  it("refuses an e2e whose agent-device version sessions cannot run, in the API's words, with no session to stop", async () => {
+    const routes = happyRoutes();
+    routes['POST /device/sessions'] = [
+      {
+        body: {
+          error: 'LIVE_ENGINE_VERSION_UNSUPPORTED',
+          message:
+            'This e2e speaks agent-device 0.21.44, which device sessions cannot run. Use an e2e whose @e2e-dev/mobile is one of: 0.12.8 (agent-device 0.21.39); 0.13.1 (agent-device 0.21.45).',
+        },
+        status: 400,
+      },
+    ];
+    const { api, provider } = setup(routes);
+
+    const error = await rejection(
+      provider.acquire(request({ agentDeviceVersion: '0.21.44' })),
+    );
+
+    expect(error.message).to.include('@e2e-dev/mobile is one of');
+    expect(error.message).to.include('LIVE_ENGINE_VERSION_UNSUPPORTED');
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).to.deep.equal([
+      'POST /device/sessions',
+    ]);
+  });
+
+  it('stops a session that runs another agent-device version than this e2e needs', async () => {
+    // An API or runner from before sessions took a version runs its own.
+    const routes = happyRoutes();
+    routes['POST /device/sessions/brave-teal-otter/engine'] = [
+      {
+        body: { engine: { ...engine.engine, agentDeviceVersion: '0.21.39' } },
+        status: 200,
+      },
+    ];
+    const { api, provider } = setup(routes);
+
+    const error = await rejection(provider.acquire(request()));
+
+    expect(error.message).to.equal(
+      'DeviceCloud: session brave-teal-otter runs agent-device 0.21.39, and this e2e needs 0.21.45. The session was stopped.',
+    );
     expect(api.calls.at(-1)).to.include({
       method: 'DELETE',
       path: '/device/sessions/brave-teal-otter',
