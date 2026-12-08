@@ -1,0 +1,4 @@
+appId: dev.example.shop
+---
+- launchApp:
+    clearState: true

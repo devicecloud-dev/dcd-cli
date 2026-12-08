@@ -1,0 +1,6 @@
+appId: dev.example.shop
+tags:
+  - wip
+---
+- launchApp
+- assertVisible: Coming soon
