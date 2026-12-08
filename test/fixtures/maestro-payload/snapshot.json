@@ -1,0 +1,2273 @@
+{
+  "a config file given with --config": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [],
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {
+              "excludeTags": [
+                "wip"
+              ],
+              "platform": {
+                "ios": {
+                  "disableAnimations": true
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "a workspace config: flow globs, tags, execution order, included paths": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "flaky"
+              ],
+              "allIncludeTags": [
+                "nightly"
+              ],
+              "androidNoSnapshot": false,
+              "continueOnFailure": false,
+              "disableAnimations": true,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./first-purchase.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "nightly"
+                ]
+              },
+              "./flaky-search.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "nightly",
+                  "flaky"
+                ]
+              },
+              "./nested/profile.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "nightly"
+                ]
+              },
+              "./sign-up.yaml": {
+                "appId": "dev.example.shop",
+                "name": "Sign up",
+                "tags": [
+                  "nightly"
+                ]
+              },
+              "./untagged.yaml": {
+                "appId": "dev.example.shop"
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": [
+              "./sign-up.yaml",
+              "./first-purchase.yaml"
+            ]
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./nested/profile.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./first-purchase.yaml": {},
+              "./flaky-search.yaml": {},
+              "./nested/profile.yaml": {},
+              "./sign-up.yaml": {},
+              "./untagged.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {
+              "excludeTags": [
+                "flaky"
+              ],
+              "executionOrder": {
+                "continueOnFailure": false,
+                "flowsOrder": [
+                  "Sign up",
+                  "first-purchase"
+                ]
+              },
+              "flows": [
+                "*.yaml",
+                "nested/*.yaml"
+              ],
+              "includeTags": [
+                "nightly"
+              ],
+              "includedPaths": [
+                "data/*.json"
+              ],
+              "platform": {
+                "android": {
+                  "disableAnimations": true
+                },
+                "ios": {
+                  "disableAnimations": false
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "data/users.json",
+        "sha256": "a96f0bf2984a1f12ede7ca55315b00c61418524633708d8d324be5d04449bcce"
+      },
+      {
+        "name": "first-purchase.yaml",
+        "sha256": "156270cbdbee9ac1531378b271654f48595712f432350d18648093cc2ef8c2fe"
+      },
+      {
+        "name": "nested/profile.yaml",
+        "sha256": "40f4d6a6b13786d2b1d2a9c3a66d47d5753a90e4fa7dba0a3b45927096bf3592"
+      },
+      {
+        "name": "sign-up.yaml",
+        "sha256": "93af15103f780e593a380fb3331c6048ef2188750d8b9a16e423623b8c102893"
+      }
+    ]
+  },
+  "an android device matrix": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [],
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "deviceMatrix": {
+            "json": [
+              {
+                "androidApiLevel": "34",
+                "androidDevice": "pixel-7",
+                "googlePlay": true
+              },
+              {
+                "androidApiLevel": "36",
+                "androidDevice": "pixel-9"
+              }
+            ]
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/estimateMatrix"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [],
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "deviceMatrix": {
+            "json": [
+              {
+                "androidApiLevel": "34",
+                "androidDevice": "pixel-7",
+                "googlePlay": true
+              },
+              {
+                "androidApiLevel": "36",
+                "androidDevice": "pixel-9"
+              }
+            ]
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "an ios device matrix": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "config": {
+            "json": {
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "deviceMatrix": {
+            "json": [
+              {
+                "iOSDevice": "iphone-16",
+                "iOSVersion": "18"
+              },
+              {
+                "iOSDevice": "iphone-17",
+                "iOSVersion": "26"
+              }
+            ]
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "testFileNames": {
+            "json": [
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./login.yaml": {}
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/estimateMatrix"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "deviceMatrix": {
+            "json": [
+              {
+                "iOSDevice": "iphone-16",
+                "iOSVersion": "18"
+              },
+              {
+                "iOSDevice": "iphone-17",
+                "iOSVersion": "26"
+              }
+            ]
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "android, every flag left at its default": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [],
+              "allIncludeTags": [],
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./draft.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "draft.yaml",
+        "sha256": "6436dae6e345e9dd414c2e2af0206066d83e3a68ea5079b3d793df5d4d083839"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "android, every flag that reaches the submission": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "androidApiLevel": "34",
+          "androidDevice": "pixel-7",
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "cancelPrevious": "true",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [
+                "smoke",
+                "regression"
+              ],
+              "androidNoSnapshot": true,
+              "autoRetriesRemaining": 1,
+              "continueOnFailure": true,
+              "deviceLocale": "de_DE",
+              "disableAnimations": true,
+              "googlePlay": true,
+              "maestroChromeOnboarding": true,
+              "maestroVersion": "2.10.0",
+              "orientation": "90",
+              "raw": "[]",
+              "renderEngine": "swiftshader",
+              "report": "junit",
+              "showCrosshairs": true,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {
+              "decrypted": {
+                "TOKEN": "a=b c",
+                "USERNAME": "alice"
+              },
+              "enc": {
+                "ciphertext": "<ciphertext>",
+                "kek": 9,
+                "v": 1,
+                "wrapped_key": "<wrapped key>"
+              }
+            }
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "metadata": {
+            "json": {
+              "userMetadata": {
+                "build": "42",
+                "gh_branch": "main",
+                "gh_pr_number": "12",
+                "gh_pr_url": "https://example.com/acme/shop/pull/12",
+                "gh_repo": "acme/shop",
+                "gh_sha": "abc1234",
+                "team": "mobile"
+              }
+            }
+          },
+          "name": "Nightly smoke",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "priority": "high",
+          "runnerType": "cpu1",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "ios": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [],
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "iOSDevice": "iphone-16",
+          "iOSVersion": "18",
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "one flow file, given as a positional": {
+    "requests": [
+      {
+        "headers": {},
+        "request": "GET /manifest"
+      },
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "androidNoSnapshot": false,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroChromeOnboarding": false,
+              "maestroVersion": "2.2.0",
+              "raw": "[]",
+              "showCrosshairs": false,
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "the MCP tool, every input left at its default": {
+    "requests": [
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [],
+              "allIncludeTags": [],
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": false,
+              "maestroVersion": "2.2.0",
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./draft.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "draft.yaml",
+        "sha256": "6436dae6e345e9dd414c2e2af0206066d83e3a68ea5079b3d793df5d4d083839"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "the MCP tool, every input that reaches the submission": {
+    "requests": [
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "androidApiLevel": "34",
+          "androidDevice": "pixel-7",
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [
+                "smoke",
+                "regression"
+              ],
+              "autoRetriesRemaining": 1,
+              "continueOnFailure": true,
+              "disableAnimations": false,
+              "googlePlay": true,
+              "maestroVersion": "2.10.0",
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {
+              "decrypted": {
+                "TOKEN": "a=b c",
+                "USERNAME": "alice"
+              },
+              "enc": {
+                "ciphertext": "<ciphertext>",
+                "kek": 9,
+                "v": 1,
+                "wrapped_key": "<wrapped key>"
+              }
+            }
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "id": "11111111-2222-4333-8444-555555555555",
+          "name": "Nightly smoke",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "priority": "high",
+          "runnerType": "cpu1",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  },
+  "the MCP tool, ios with a config file": {
+    "requests": [
+      {
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "GET /results/compatibility/data"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "body": {
+          "fileSize": "<size of the uploaded zip>",
+          "signedUpload": true,
+          "useTus": true
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/getFlowUploadUrl"
+      },
+      {
+        "headers": {
+          "authorization": "fake-b2-token",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/zip",
+          "x-bz-content-sha1": "<sha1 of the uploaded zip>",
+          "x-bz-file-name": "organizations%2F7%2Ftests%2F11111111-2222-4333-8444-555555555555.zip"
+        },
+        "request": "POST /b2api/v2/b2_upload_file"
+      },
+      {
+        "headers": {},
+        "request": "GET /cli-config"
+      },
+      {
+        "headers": {
+          "apikey": "sb_publishable_test",
+          "content-length": "<size of the uploaded zip>",
+          "content-type": "application/offset+octet-stream",
+          "tus-resumable": "1.0.0",
+          "upload-length": "<size of the uploaded zip>",
+          "upload-metadata": {
+            "bucketName": "organizations",
+            "cacheControl": "3600",
+            "contentType": "application/zip",
+            "objectName": "7/tests/11111111-2222-4333-8444-555555555555.zip"
+          },
+          "x-signature": "fake-upload-token"
+        },
+        "request": "POST /storage/v1/upload/resumable/sign"
+      },
+      {
+        "body": {
+          "appBinaryId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          "backblazeSuccess": true,
+          "bytes": "<size of the uploaded zip>",
+          "config": {
+            "json": {
+              "allExcludeTags": [
+                "wip"
+              ],
+              "allIncludeTags": [],
+              "continueOnFailure": true,
+              "disableAnimations": true,
+              "googlePlay": false,
+              "maestroVersion": "2.2.0",
+              "version": "<cli version>"
+            }
+          },
+          "enc": {
+            "json": {
+              "kek": 9,
+              "v": 1,
+              "wrapped_key": "<wrapped key>"
+            }
+          },
+          "env": {
+            "json": {}
+          },
+          "flowMetadata": {
+            "json": {
+              "./checkout.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME": "true"
+                },
+                "tags": [
+                  "regression"
+                ]
+              },
+              "./draft.yaml": {
+                "appId": "dev.example.shop",
+                "tags": [
+                  "wip"
+                ]
+              },
+              "./login.yaml": {
+                "appId": "dev.example.shop",
+                "env": {
+                  "USERNAME": "demo"
+                },
+                "name": "Log in",
+                "tags": [
+                  "smoke"
+                ]
+              }
+            }
+          },
+          "iOSDevice": "iphone-16",
+          "iOSVersion": "18",
+          "id": "11111111-2222-4333-8444-555555555555",
+          "path": "7/tests/11111111-2222-4333-8444-555555555555.zip",
+          "runnerType": "default",
+          "sequentialFlows": {
+            "json": []
+          },
+          "sha": "<sha256 of the uploaded zip>",
+          "supabaseSuccess": true,
+          "testFileNames": {
+            "json": [
+              "./checkout.yaml",
+              "./login.yaml"
+            ]
+          },
+          "testFileOverrides": {
+            "json": {
+              "./checkout.yaml": {
+                "EXTENDED_RUNTIME": "true"
+              },
+              "./draft.yaml": {},
+              "./login.yaml": {}
+            }
+          },
+          "useTus": true,
+          "workspaceConfig": {
+            "json": {
+              "excludeTags": [
+                "wip"
+              ],
+              "platform": {
+                "ios": {
+                  "disableAnimations": true
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-app-api-key": "test-api-key",
+          "x-dcd-cli-runtime": "node",
+          "x-dcd-cli-version": "<cli version>"
+        },
+        "request": "POST /uploads/submitFlowTest"
+      }
+    ],
+    "zip": [
+      {
+        "name": "assets/avatar.png",
+        "sha256": "8ab6b50142dfed69f299bef64afd67231b87ded351f294e2b6ca255fa71aa933"
+      },
+      {
+        "name": "checkout.yaml",
+        "sha256": "a2228b85a4828fd3c8719e7c46acd184731680fe944cb9ed6036e33c0b881951"
+      },
+      {
+        "name": "common/open-app.yaml",
+        "sha256": "9a9da9c8fdaf7ef286d5abd3962fbcfd07fb4f34a3c3ded85129c2609cb13d7e"
+      },
+      {
+        "name": "login.yaml",
+        "sha256": "eb90437886196ddae6f9a4bb6f86d3c3b60a2a42df3742dd1870ea3c1d105103"
+      },
+      {
+        "name": "scripts/seed.js",
+        "sha256": "993a2381c738dd95d02f8927f49eb77369dabc363472ccb16cb5b4a563e894d3"
+      }
+    ]
+  }
+}

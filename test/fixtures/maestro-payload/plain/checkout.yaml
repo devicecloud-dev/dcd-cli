@@ -1,0 +1,10 @@
+appId: dev.example.shop
+tags:
+  - regression
+env:
+  DEVICECLOUD_OVERRIDE_EXTENDED_RUNTIME: 'true'
+---
+- runFlow: common/open-app.yaml
+- tapOn: Basket
+- tapOn: Pay
+- assertVisible: Order placed

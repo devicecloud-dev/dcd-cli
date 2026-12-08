@@ -1,0 +1,186 @@
+/**
+ * A stand-in for the API and its two storage back ends, as a pure function
+ * from request to response. `fetch-recorder.ts` puts it in place of `fetch`
+ * inside a CLI process, so a whole `dcd cloud` run can be driven without a
+ * server or a network.
+ *
+ * The response shapes are the ones the API gives today. Keep the stand-in
+ * dumb: it answers, it does not validate. What the CLI sent is checked by the
+ * test, from the record.
+ */
+
+/** Nothing listens here. `localhost` is what lets the CLI use plain http. */
+export const FAKE_API_URL = 'http://localhost:39281';
+export const FAKE_API_KEY = 'test-api-key';
+export const FAKE_UPLOAD_ID = '11111111-2222-4333-8444-555555555555';
+export const FAKE_BINARY_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+export const FAKE_KEK_VERSION = 9;
+export const FAKE_B2_UPLOAD_URL = 'https://b2.invalid/b2api/v2/b2_upload_file/fake-bucket';
+/** Any host: the CLI picks its storage host by environment. */
+export const TUS_PATH = '/storage/v1/upload/resumable';
+
+const FINAL_PATH = `7/tests/${FAKE_UPLOAD_ID}.zip`;
+
+/** The devices and Maestro versions the stand-in offers. */
+export const FAKE_COMPATIBILITY = {
+  android: {
+    'pixel-7': ['33', '34', '35', '36'],
+    'pixel-9': ['35', '36'],
+  },
+  androidPlay: {
+    'pixel-7': ['34'],
+    'pixel-9': [],
+  },
+  ios: {
+    'iphone-16': ['18', '26'],
+    'iphone-17': ['26'],
+  },
+  maestro: {
+    defaultVersion: '2.2.0',
+    latestVersion: '2.10.0',
+    supportedVersions: ['2.2.0', '2.6.0', '2.10.0'],
+  },
+  notices: [],
+};
+
+export interface FakeRequest {
+  body: Buffer;
+  headers: Record<string, string>;
+  method: string;
+  url: string;
+}
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    headers: { 'content-type': 'application/json' },
+    status,
+  });
+
+const parse = (body: Buffer): Record<string, unknown> =>
+  JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+
+/** A JSON-encoded string field of a submit body, decoded. */
+const field = <T>(body: Record<string, unknown>, name: string, fallback: T): T =>
+  typeof body[name] === 'string' ? (JSON.parse(body[name] as string) as T) : fallback;
+
+/** Bytes received so far per TUS upload, for an upload sent in several requests. */
+const tusOffsets = new Map<string, number>();
+
+function answerApi(request: FakeRequest, pathname: string): null | Response {
+  const route = `${request.method} ${pathname}`;
+  switch (route) {
+    case 'GET /manifest': {
+      // Older than any CLI, so no "update available" notice.
+      return json({ version: '0.0.0' });
+    }
+
+    case 'GET /results/compatibility/data': {
+      return json({ data: FAKE_COMPATIBILITY, statusCode: 200 });
+    }
+
+    case 'POST /uploads/getFlowUploadUrl': {
+      return json({
+        b2: {
+          simple: { authorizationToken: 'fake-b2-token', uploadUrl: FAKE_B2_UPLOAD_URL },
+          strategy: 'simple',
+        },
+        finalPath: FINAL_PATH,
+        id: FAKE_UPLOAD_ID,
+        path: FINAL_PATH,
+        signedUpload: { expiresInSeconds: 7200, path: FINAL_PATH, token: 'fake-upload-token' },
+        tempPath: `uploads/${FAKE_UPLOAD_ID}/${FAKE_UPLOAD_ID}.zip`,
+      });
+    }
+
+    case 'POST /uploads/estimateMatrix': {
+      const body = parse(request.body);
+      const cells = field<Array<Record<string, unknown>>>(body, 'deviceMatrix', []);
+      const flows = field<string[]>(body, 'testFileNames', []);
+      return json({
+        cellCount: cells.length * flows.length,
+        columns: cells.map((cell) => ({
+          cost: 0,
+          deviceName: String(cell.androidDevice ?? cell.iOSDevice ?? ''),
+          flowCount: flows.length,
+          googlePlay: Boolean(cell.googlePlay),
+          osVersion: String(cell.androidApiLevel ?? cell.iOSVersion ?? ''),
+        })),
+        excludedFlows: [],
+        totalCost: 0,
+      });
+    }
+
+    case 'POST /uploads/submitFlowTest': {
+      const body = parse(request.body);
+      const names = [
+        ...field<string[]>(body, 'sequentialFlows', []),
+        ...field<string[]>(body, 'testFileNames', []),
+      ];
+      return json(
+        {
+          message: 'Test scheduled successfully.',
+          results: names.map((name, index) => ({
+            id: 1000 + index,
+            status: 'PENDING',
+            test_file_name: name,
+            test_upload_id: body.id,
+          })),
+        },
+        201,
+      );
+    }
+
+    default: {
+      return null;
+    }
+  }
+}
+
+function answerTus(request: FakeRequest, url: URL): null | Response {
+  const received = request.body.length;
+  if (request.method === 'POST') {
+    const location = `${url.origin}${url.pathname}/fake-tus-upload`;
+    tusOffsets.set(location, received);
+    return new Response(null, {
+      headers: {
+        Location: location,
+        'Tus-Resumable': '1.0.0',
+        'Upload-Offset': String(received),
+      },
+      status: 201,
+    });
+  }
+
+  if (request.method === 'PATCH') {
+    const location = `${url.origin}${url.pathname}`;
+    const offset = (tusOffsets.get(location) ?? 0) + received;
+    tusOffsets.set(location, offset);
+    return new Response(null, {
+      headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': String(offset) },
+      status: 204,
+    });
+  }
+
+  return null;
+}
+
+/** The stand-in's answer, or null for a request it does not know. */
+export function respond(request: FakeRequest): null | Response {
+  const url = new URL(request.url);
+  // On any host: the CLI reads the KEK from the API it was pointed at, and
+  // the storage key from the API of the environment it uploads to.
+  if (request.method === 'GET' && url.pathname === '/cli-config') {
+    return json({
+      binary_kek_public_key: {
+        key: process.env.DCD_TEST_KEK_PUBLIC,
+        version: FAKE_KEK_VERSION,
+      },
+      supabase_publishable_key: 'sb_publishable_test',
+    });
+  }
+
+  if (url.origin === FAKE_API_URL) return answerApi(request, url.pathname);
+  if (request.url === FAKE_B2_UPLOAD_URL && request.method === 'POST') return json({});
+  if (url.pathname.startsWith(TUS_PATH)) return answerTus(request, url);
+  return null;
+}

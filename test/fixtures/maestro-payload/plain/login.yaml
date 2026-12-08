@@ -1,0 +1,14 @@
+appId: dev.example.shop
+name: Log in
+tags:
+  - smoke
+env:
+  USERNAME: demo
+---
+- runFlow: common/open-app.yaml
+- runScript: scripts/seed.js
+- tapOn: Log in
+- inputText: ${USERNAME}
+- addMedia:
+    - assets/avatar.png
+- assertVisible: Welcome
