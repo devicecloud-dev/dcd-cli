@@ -73,8 +73,9 @@ export function leftOutReason(
     };
   }
 
-  if (segments[0] === '.git' && segments.length > 1) {
-    return { folder: '.git/', why: 'version control' };
+  const vcs = segments.indexOf('.git');
+  if (vcs !== -1 && vcs < segments.length - 1) {
+    return { folder: `${segments.slice(0, vcs + 1).join('/')}/`, why: 'version control' };
   }
 
   if (segments[0] === '.e2e' && segments.length > 1 && segments[1] !== 'cache') {
