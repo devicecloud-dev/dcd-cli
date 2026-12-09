@@ -66,7 +66,46 @@ const field = <T>(body: Record<string, unknown>, name: string, fallback: T): T =
 /** Bytes received so far per TUS upload, for an upload sent in several requests. */
 const tusOffsets = new Map<string, number>();
 
+/** The rows of the e2e run this process submitted, for its results poll. */
+let e2eRows: Array<Record<string, unknown>> = [];
+
+/**
+ * How the e2e run just submitted ended, for a test that waits for results:
+ * DCD_TEST_E2E_STATUSES is a JSON array of statuses in the order of the
+ * tests. Without it nothing here answers, as for a Maestro run.
+ */
+function answerE2eResults(request: FakeRequest, pathname: string): null | Response {
+  const statuses = process.env.DCD_TEST_E2E_STATUSES;
+  if (!statuses || request.method !== 'GET' || e2eRows.length === 0) return null;
+  const base = `/results/${String(e2eRows[0].test_upload_id)}`;
+  if (pathname === base) {
+    const ended = JSON.parse(statuses) as string[];
+    return json({
+      results: e2eRows.map((row, index) => ({
+        ...row,
+        duration_seconds: 12,
+        fail_reason:
+          ended[index] === 'FAILED' ? 'expected "Welcome" to be visible' : null,
+        status: ended[index] ?? 'PASSED',
+      })),
+      statusCode: 200,
+    });
+  }
+
+  if (pathname === `${base}/report`) {
+    return new Response('<testsuites name="stand-in"/>', {
+      headers: { 'content-type': 'application/xml' },
+      status: 200,
+    });
+  }
+
+  return null;
+}
+
 function answerApi(request: FakeRequest, pathname: string): null | Response {
+  const polled = answerE2eResults(request, pathname);
+  if (polled) return polled;
+
   const route = `${request.method} ${pathname}`;
   switch (route) {
     case 'GET /manifest': {
@@ -75,7 +114,19 @@ function answerApi(request: FakeRequest, pathname: string): null | Response {
     }
 
     case 'GET /results/compatibility/data': {
-      return json({ data: FAKE_COMPATIBILITY, statusCode: 200 });
+      // Only a test that sets DCD_TEST_E2E gets an API that runs e2e: the
+      // value is the `e2e` block to offer, as JSON.
+      const e2e = process.env.DCD_TEST_E2E;
+      // Likewise DCD_TEST_NOTICES: the notices this API has, as JSON.
+      const notices = process.env.DCD_TEST_NOTICES;
+      return json({
+        data: {
+          ...FAKE_COMPATIBILITY,
+          ...(e2e ? { e2e: JSON.parse(e2e) as unknown } : {}),
+          ...(notices ? { notices: JSON.parse(notices) as unknown } : {}),
+        },
+        statusCode: 200,
+      });
     }
 
     case 'POST /uploads/getFlowUploadUrl': {
@@ -126,6 +177,23 @@ function answerApi(request: FakeRequest, pathname: string): null | Response {
             test_upload_id: body.id,
           })),
         },
+        201,
+      );
+    }
+
+    case 'POST /uploads/submitE2eTest': {
+      const body = parse(request.body);
+      const tests =
+        (body.e2e as { tests?: Array<{ file: string; titlePath: string[] }> } | undefined)
+          ?.tests ?? [];
+      e2eRows = tests.map((test, index) => ({
+        id: 2000 + index,
+        status: 'PENDING',
+        test_file_name: [test.file, ...test.titlePath].join(' › '),
+        test_upload_id: body.id,
+      }));
+      return json(
+        { message: 'Test scheduled successfully.', results: e2eRows },
         201,
       );
     }
