@@ -22,6 +22,7 @@ import * as path from 'node:path';
 import * as yazl from 'yazl';
 
 import { CliError } from '../../utils/cli.js';
+import { hostChildEnv } from './child-env.js';
 
 export type LeftOutReason =
   | 'dependencies'
@@ -87,12 +88,30 @@ export function leftOutReason(
   return undefined;
 }
 
+/**
+ * A repository's own configuration can name a command for git to run while it
+ * lists files (`core.fsmonitor`), and the project folder is not this machine's
+ * to trust: through the MCP server an agent picks it. So that setting is off
+ * for this call, and git gets the short environment every command started in
+ * the project gets (`child-env.ts`), which still has the home folder its
+ * global ignore file is found from.
+ */
 const gitFiles = (root: string): Promise<string[] | undefined> =>
   new Promise((resolve) => {
     execFile(
       'git',
-      ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-      { maxBuffer: 256 * 1024 * 1024, windowsHide: true },
+      [
+        '-c',
+        'core.fsmonitor=false',
+        '-C',
+        root,
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+      ],
+      { env: hostChildEnv(), maxBuffer: 256 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
         // No git, or not a work tree: the folder is read as it is.
         if (error) resolve(undefined);

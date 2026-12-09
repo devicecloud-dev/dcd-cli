@@ -8,6 +8,10 @@
  * whoever configured the server, can be passed on. Without it none can. An
  * agent picks the project a run executes, so an unrestricted `envFromHost`
  * would let it send any variable of this machine to code of its choosing.
+ *
+ * The same code runs on this machine first, when the project's tests are
+ * listed, and for the same reason gets none of the server's environment there
+ * (`services/e2e/child-env.ts`): the two have to hold together.
  */
 
 export const ENV_ALLOW_VAR = 'DCD_MCP_ENV_ALLOW';

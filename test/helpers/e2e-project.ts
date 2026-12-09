@@ -80,9 +80,18 @@ const STAND_IN_BIN = `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
+// The names of everything in the environment, and the values of the few a test
+// asks about: never every value, which on a developer's machine is theirs.
+const shown = ['CI', 'DCD_E2E_HOSTED', 'DCD_E2E_LEASE', 'DCD_TEST_PROBE', 'E2E_TELEMETRY_DISABLED', 'NO_COLOR'];
 writeFileSync(
   new URL('./last-call.json', import.meta.url),
-  JSON.stringify({ args, cwd: process.cwd(), probe: process.env.DCD_TEST_PROBE ?? null }),
+  JSON.stringify({
+    args,
+    cwd: process.cwd(),
+    names: Object.keys(process.env).sort(),
+    probe: process.env.DCD_TEST_PROBE ?? null,
+    values: Object.fromEntries(shown.filter((name) => name in process.env).map((name) => [name, process.env[name]])),
+  }),
 );
 if (args[0] !== 'list') {
   console.error('stand-in e2e: only list');
@@ -226,13 +235,42 @@ export function writeE2eProject(
   return dir;
 }
 
-/** How the stand-in was last called in a project. */
-export function lastListCall(dir: string): {
+export interface ListCall {
   args: string[];
   cwd: string;
+  /** The name of every variable in the stand-in's environment, sorted. */
+  names: string[];
   probe: null | string;
-} {
+  /** The values of the variables a run or a runner sets, where set. */
+  values: Record<string, string>;
+}
+
+/** How the stand-in was last called in a project. */
+export function lastListCall(dir: string): ListCall {
   return JSON.parse(
     fs.readFileSync(path.join(dir, 'node_modules/e2e/last-call.json'), 'utf8'),
-  ) as { args: string[]; cwd: string; probe: null | string };
+  ) as ListCall;
 }
+
+/**
+ * The variables of this machine a command started in a project may have
+ * (`src/services/e2e/child-env.ts`), written out again here so that a name
+ * added there shows up as a failing test and is looked at.
+ */
+export const HOST_CHILD_NAMES = [
+  'HOME',
+  'PATH',
+  'TMPDIR',
+  'XDG_CACHE_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+];
+
+/** What a runner sets for a run, and the list is given too. */
+export const RUNNER_CONSTANTS = {
+  CI: '1',
+  DCD_E2E_HOSTED: '1',
+  E2E_TELEMETRY_DISABLED: '1',
+  NO_COLOR: '1',
+};

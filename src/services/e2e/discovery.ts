@@ -8,11 +8,14 @@
  * device and run in order, so a group is one entry.
  *
  * e2e needs Node and refuses to run under Bun, which the standalone `dcd`
- * binary is built on, so the list is always a `node` child process.
+ * binary is built on, so the list is always a `node` child process. It loads
+ * the project's config and tests, which is the project's code running on this
+ * machine: it gets the environment `child-env.ts` builds and no other.
  */
 import { spawn } from 'node:child_process';
 
 import { CliError, getRuntime } from '../../utils/cli.js';
+import { e2eListEnv } from './child-env.js';
 
 /** How e2e prints a test, and how DeviceCloud names its result: `file › group › title`. */
 export const E2E_TITLE_SEPARATOR = ' › ';
@@ -64,8 +67,8 @@ export interface ListOptions {
   /** Only this target of the config. */
   target?: string;
   /**
-   * The run's own variables (`-e`), added to this process's environment for
-   * the list: a config that reads one then lists what the run will collect.
+   * The run's own variables (`-e`). The list sees them, as the run will, and
+   * almost nothing of this process's environment (`e2eListEnv`).
    */
   env?: Record<string, string>;
   /** How to run `node`; replaced in tests. */
@@ -80,10 +83,11 @@ export interface NodeResult {
   error?: Error & { code?: string };
 }
 
+/** Runs `node` with `env` as its whole environment: nothing is inherited. */
 export type RunNode = (
   args: string[],
   cwd: string,
-  env?: Record<string, string>,
+  env: Record<string, string>,
 ) => Promise<NodeResult>;
 
 const LIST_TIMEOUT_MS = 120_000;
@@ -110,7 +114,9 @@ const runNode: RunNode = (args, cwd, env) =>
 
     const child = spawn(nodeCommand(), args, {
       cwd,
-      ...(env ? { env: { ...process.env, ...env } } : {}),
+      // Always given, and never spread over process.env: left out, the child
+      // would inherit all of this process's environment.
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: LIST_TIMEOUT_MS,
       windowsHide: true,
@@ -188,7 +194,11 @@ export async function listE2ePairs(options: ListOptions): Promise<E2ePair[]> {
   // After `--`: a path is never read as an option.
   if (options.selector) args.push('--', options.selector);
 
-  const result = await (options.run ?? runNode)(args, options.root, options.env);
+  const result = await (options.run ?? runNode)(
+    args,
+    options.root,
+    e2eListEnv(options.env),
+  );
   if (result.error) {
     if (result.error.code === 'ENOENT') {
       throw new CliError(

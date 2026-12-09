@@ -17,7 +17,9 @@ import {
   refUnwrapDek,
 } from '../helpers/envelope-reference.js';
 import {
+  HOST_CHILD_NAMES,
   lastListCall,
+  RUNNER_CONSTANTS,
   STAND_IN_SUPPORT,
   STAND_IN_VERSIONS,
   writeE2eProject,
@@ -143,6 +145,23 @@ describe('dcd cloud --framework e2e, from the command line to the API', () => {
   }
 
   const ON = { DCD_TEST_E2E: JSON.stringify(STAND_IN_SUPPORT) };
+
+  /**
+   * The variables the project's own code was listed with, apart from what
+   * every list gets and the run's own. The process that listed them holds an
+   * API key and the settings above: none of it is the project's to read.
+   */
+  const leaked = (dir: string, own: string[] = []): string[] =>
+    lastListCall(dir).names.filter(
+      (name) =>
+        ![
+          ...HOST_CHILD_NAMES,
+          ...Object.keys(RUNNER_CONSTANTS),
+          ...own,
+          // Node on macOS adds this to every process it starts.
+          '__CF_USER_TEXT_ENCODING',
+        ].includes(name),
+    );
   const BASE = ['cloud', '--api-url', FAKE_API_URL, '--framework', 'e2e'];
   const WITH_APP = [...BASE, '--app-binary-id', FAKE_BINARY_ID];
 
@@ -633,6 +652,9 @@ describe('dcd cloud --framework e2e, from the command line to the API', () => {
     expect(run.code, run.stderr).to.equal(0);
     // Listed with the run's variables set: a config may read them.
     expect(lastListCall(project).probe).to.equal('from-the-run');
+    // And with none of the command's own, its API key among them.
+    expect(leaked(project, ['DCD_TEST_PROBE'])).to.deep.equal([]);
+    expect(lastListCall(project).values).to.deep.include(RUNNER_CONSTANTS);
     expect(lastListCall(project).args).to.deep.equal([
       'list',
       '--reporter',
@@ -783,6 +805,37 @@ describe('dcd cloud --framework e2e, from the command line to the API', () => {
       expect(call.text).to.include('DEVICE_CLOUD_API_KEY may not be passed on');
       expect(call.text).to.not.include(FAKE_API_KEY);
       expect(call.requests).to.deep.equal([]);
+    });
+
+    // The server's environment holds its API key and whatever its host set.
+    // An agent picks the project, and a preview is enough to run its code.
+    it("lists a project's tests without the server's environment", async () => {
+      const server = {
+        ...ON,
+        AWS_SESSION_TOKEN: 'planted',
+        DCD_MCP_ENV_ALLOW: 'MODEL_KEY',
+        MODEL_KEY: 'sk-from-the-host',
+      };
+      const preview = {
+        appBinaryId: FAKE_BINARY_ID,
+        dryRun: true,
+        flowFile: project,
+        framework: 'e2e',
+        target: 'android',
+      };
+
+      const plain = await callTool(preview, server);
+      expect(plain.isError, plain.text).to.equal(false);
+      expect(leaked(project)).to.deep.equal([]);
+      expect(lastListCall(project).names).to.include('PATH');
+
+      // What the server's owner allowed and the call asked for, and no more.
+      const named = await callTool(
+        { ...preview, env: ['USERNAME=alice'], envFromHost: ['MODEL_KEY'] },
+        server,
+      );
+      expect(named.isError, named.text).to.equal(false);
+      expect(leaked(project)).to.deep.equal(['MODEL_KEY', 'USERNAME']);
     });
 
     it('previews a run without uploading', async () => {

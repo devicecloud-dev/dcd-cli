@@ -27,6 +27,7 @@ import {
   refUnwrapDek,
 } from '../helpers/envelope-reference.js';
 import {
+  HOST_CHILD_NAMES,
   lastListCall,
   STAND_IN_PAIRS,
   STAND_IN_SUPPORT,
@@ -219,6 +220,92 @@ describe('an e2e upload for dcd cloud', () => {
       expect(set.leftOut).to.deep.equal([
         { path: '.env', why: 'may hold secrets' },
       ]);
+    });
+
+    // git runs a command a repository's own configuration names while it
+    // lists files, and the project folder is whatever was pointed at.
+    it("do not run a command the repository's configuration names", async function () {
+      if (process.platform === 'win32') this.skip();
+      const marker = path.join(scratch, 'fsmonitor-ran');
+      const hook = path.join(scratch, 'fsmonitor.sh');
+      // Harmless on purpose: it leaves an empty file in this test's own folder.
+      fs.writeFileSync(hook, `#!/bin/sh\n: > "${marker}"\nexit 1\n`, {
+        mode: 0o755,
+      });
+      const plain = ['ls-files', '-z', '--cached', '--others', '--exclude-standard'];
+      try {
+        execFileSync('git', ['init', '-q', project], { stdio: 'ignore' });
+        for (const [key, value] of [
+          ['core.fsmonitor', hook],
+          ['core.untrackedCache', 'true'],
+        ]) {
+          execFileSync('git', ['-C', project, 'config', key, value]);
+        }
+
+        // This git does run it for the same listing, or there is nothing to show.
+        execFileSync('git', ['-C', project, ...plain], { stdio: 'ignore' });
+      } catch {
+        this.skip();
+      }
+
+      if (!fs.existsSync(marker)) this.skip();
+      fs.rmSync(marker);
+
+      const set = await listProjectFiles(project, REQUIRED);
+
+      expect(set.from).to.equal('git');
+      expect(set.files.map((file) => file.path)).to.include('package.json');
+      expect(fs.existsSync(marker), 'the command ran').to.equal(false);
+    });
+
+    it("start git with almost none of this process's environment", async function () {
+      if (process.platform === 'win32') this.skip();
+      const bin = path.join(scratch, 'bin');
+      const saw = path.join(scratch, 'git-saw');
+      fs.mkdirSync(bin);
+      // A stand-in git, first on PATH: it writes down how it was started and
+      // fails, so the folder is read as it is.
+      fs.writeFileSync(
+        path.join(bin, 'git'),
+        `#!/bin/sh\nprintf '%s\\n' "$@" > "${saw}.args"\nenv | sed 's/=.*//' | sort > "${saw}.names"\nexit 1\n`,
+        { mode: 0o755 },
+      );
+      const planted: Record<string, string> = {
+        DCD_TEST_PLANTED: 'planted',
+        DEVICE_CLOUD_API_KEY: 'planted',
+        GIT_DIR: path.join(scratch, 'elsewhere'),
+        PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+      };
+      const before = Object.fromEntries(
+        Object.keys(planted).map((name) => [name, process.env[name]]),
+      );
+      Object.assign(process.env, planted);
+      let set;
+      try {
+        set = await listProjectFiles(project, REQUIRED);
+      } finally {
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+
+      expect(set.from).to.equal('folder');
+      expect(fs.readFileSync(`${saw}.args`, 'utf8').split('\n').slice(0, 5)).to.deep.equal([
+        '-c',
+        'core.fsmonitor=false',
+        '-C',
+        project,
+        'ls-files',
+      ]);
+      const names = fs.readFileSync(`${saw}.names`, 'utf8').split('\n').filter(Boolean);
+      // The shell the stand-in runs in adds a few of its own.
+      const shells = ['OLDPWD', 'PWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'];
+      expect(
+        names.filter((name) => ![...HOST_CHILD_NAMES, ...shells].includes(name)),
+      ).to.deep.equal([]);
+      expect(names).to.include('PATH');
+      expect(names).to.include('HOME');
     });
 
     it('always include the config, package.json and the lockfile, ignored or not', async () => {

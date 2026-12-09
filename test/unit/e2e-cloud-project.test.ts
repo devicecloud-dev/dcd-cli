@@ -18,7 +18,9 @@ import {
   readE2eVersions,
 } from '../../src/services/e2e/project.js';
 import {
+  HOST_CHILD_NAMES,
   lastListCall,
+  RUNNER_CONSTANTS,
   STAND_IN_PAIRS,
   STAND_IN_VERSIONS,
   standInId,
@@ -327,7 +329,7 @@ describe('an e2e project for dcd cloud', () => {
       ]);
     });
 
-    it("lists with the run's own variables set, on top of this process's", async () => {
+    it("lists with the run's own variables set", async () => {
       await listE2ePairs({
         bin: bin(),
         env: { DCD_TEST_PROBE: 'from -e' },
@@ -337,6 +339,81 @@ describe('an e2e project for dcd cloud', () => {
 
       await listE2ePairs({ bin: bin(), root: project });
       expect(lastListCall(project).probe).to.equal(null);
+    });
+
+    // The list runs the project's own code on this machine. It is not handed
+    // this machine's environment: an API key, a cloud credential, the settings
+    // of whatever started dcd.
+    describe("with almost none of this process's environment", () => {
+      const planted: Record<string, string> = {
+        AWS_SESSION_TOKEN: 'planted',
+        DCD_MCP_ENV_ALLOW: 'DCD_TEST_PLANTED',
+        DCD_TEST_PLANTED: 'planted',
+        DCD_TEST_PROBE: 'planted',
+        DEVICE_CLOUD_API_KEY: 'planted',
+        GIT_DIR: '/planted',
+        NODE_OPTIONS: '--no-warnings',
+      };
+      let before: Record<string, string | undefined>;
+
+      beforeEach(() => {
+        before = Object.fromEntries(
+          Object.keys(planted).map((name) => [name, process.env[name]]),
+        );
+        Object.assign(process.env, planted);
+      });
+
+      afterEach(() => {
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      });
+
+      it('gives the list what a program needs to start, and nothing else of it', async () => {
+        await listE2ePairs({ bin: bin(), root: project });
+
+        const call = lastListCall(project);
+        const allowed = [...HOST_CHILD_NAMES, ...Object.keys(RUNNER_CONSTANTS)];
+        // Node on macOS adds one of its own to every process it starts.
+        const seen = call.names.filter(
+          (name) => name !== '__CF_USER_TEXT_ENCODING',
+        );
+        expect(seen.filter((name) => !allowed.includes(name))).to.deep.equal(
+          [],
+        );
+        expect(seen).to.include('PATH');
+        for (const name of Object.keys(planted)) {
+          expect(seen, name).not.to.include(name);
+        }
+
+        // Not even one the process had and a run could have named.
+        expect(call.probe).to.equal(null);
+      });
+
+      it("gives it the runner's constants, which a run's own variable cannot replace", async () => {
+        await listE2ePairs({
+          bin: bin(),
+          env: {
+            CI: '',
+            DCD_E2E_HOSTED: '0',
+            DCD_E2E_LEASE: '{}',
+            DCD_TEST_PROBE: 'from -e',
+            E2E_TELEMETRY_DISABLED: '0',
+            PATH: '/nowhere',
+          },
+          root: project,
+        });
+
+        const call = lastListCall(project);
+        expect(call.values).to.deep.equal({
+          ...RUNNER_CONSTANTS,
+          DCD_TEST_PROBE: 'from -e',
+        });
+        // The list ran at all, so the PATH it was started with was this
+        // machine's and not the run's.
+        expect(call.names).to.include('PATH');
+      });
     });
 
     it("fails with e2e's own words, without its stack", async () => {

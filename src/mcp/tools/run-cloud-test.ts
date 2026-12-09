@@ -93,7 +93,7 @@ export function registerRunCloudTest(server: McpServer): void {
           .enum(FRAMEWORK_OPTIONS)
           .optional()
           .describe(
-            '[experimental] What runs the tests: "maestro" (the default) or "e2e". With "e2e", flowFile is the e2e project: its folder, or a test file or folder inside it. The project needs a package-lock.json and its dependencies installed.',
+            '[experimental] What runs the tests: "maestro" (the default) or "e2e". With "e2e", flowFile is the e2e project: its folder, or a test file or folder inside it. The project needs a package-lock.json and its dependencies installed. Its tests are listed by its own e2e, which runs the project\'s config and test files on this machine (a dryRun too), with the run\'s env and none of this server\'s environment.',
           ),
         target: z
           .string()
