@@ -99,8 +99,15 @@ describe('an e2e upload for dcd cloud', () => {
       expect(why('.e2e/cache/steps.json')).to.equal(undefined);
     });
 
-    it('is the git folder', () => {
+    it('is a git folder, at any depth', () => {
       expect(why('.git/config')).to.equal('version control');
+      // A checkout inside the project has a config of its own, which can hold
+      // a remote's token.
+      expect(leftOutReason('vendor/lib/.git/config')).to.deep.equal({
+        folder: 'vendor/lib/.git/',
+        why: 'version control',
+      });
+      expect(leftOutReason('a/.git/objects/pack/x.pack')?.folder).to.equal('a/.git/');
       expect(why('.github/workflows/ci.yml')).to.equal(undefined);
       expect(why('.gitignore')).to.equal(undefined);
     });
@@ -145,8 +152,11 @@ describe('an e2e upload for dcd cloud', () => {
           '.e2e/cache/steps.json': '{}',
           '.e2e/report.json': '{}',
           '.env': 'TOKEN=x',
+          '.git/config': '[core]\n',
           'helpers/login.ts': 'export {};\n',
           'packages/a/node_modules/x/index.js': '',
+          'vendor/lib/.git/config': '[remote "origin"]\n',
+          'vendor/lib/index.ts': 'export {};\n',
         },
       });
 
@@ -162,12 +172,15 @@ describe('an e2e upload for dcd cloud', () => {
         'tests/explore.e2e.ts',
         'tests/home.e2e.ts',
         'tests/serial.e2e.ts',
+        'vendor/lib/index.ts',
       ]);
       expect(set.leftOut).to.have.deep.members([
         { path: '.e2e/', why: 'e2e output' },
         { path: '.env', why: 'may hold secrets' },
+        { path: '.git/', why: 'version control' },
         { path: 'node_modules/', why: 'dependencies' },
         { path: 'packages/a/node_modules/', why: 'dependencies' },
+        { path: 'vendor/lib/.git/', why: 'version control' },
       ]);
       expect(set.files.find((f) => f.path === 'helpers/login.ts')?.bytes).to.equal(11);
     });
