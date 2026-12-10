@@ -45,6 +45,8 @@ export function deviceCloud(
 ): DeviceCloudProvider {
   return createProvider(options, {
     fetch: (input, init) => fetch(input, init),
+    // Five a window: a session ends after 5 minutes without a command.
+    keepaliveMs: 60_000,
     pollMs: 3000,
     startTimeoutMs: 20 * 60_000,
     upload: ({ apiKey, apiUrl, filePath, log }) =>
