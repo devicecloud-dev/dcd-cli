@@ -12,6 +12,15 @@
  * is. e2e then drives the device directly, so its calls do not pass through
  * the API's command queue. `release` stops the session.
  *
+ * From the handover until `release`, the provider keeps the session open
+ * (`POST /device/sessions/:id/keepalive`, once a minute). A session ends
+ * after 5 minutes without a command, and e2e can hold a device that long
+ * without one: it starts no device until it has all of them, so a device
+ * leased while another was still queued waited unused, and e2e's own reads
+ * (screenshots, the screen's elements) count as no command. If this process
+ * stops, so do the keepalives, and the session ends idle as before. The
+ * session never runs past its maximum length.
+ *
  * When a test records video, `record` gives e2e a link for it instead of a
  * file: the session's page in the DeviceCloud console, at that test's part of
  * the session's own recording (`?from=&to=`, clock times). The recording is
@@ -151,6 +160,8 @@ export interface ProviderDeps {
   pollMs: number;
   /** How long a session may take to be ready: queued, starting, installing. */
   startTimeoutMs: number;
+  /** Between keepalives to a leased session, from the handover until `release`. */
+  keepaliveMs: number;
   /** The clock, in ms. `Date.now` without. */
   now?: () => number;
 }
@@ -338,6 +349,8 @@ export function createProvider(
   // Each lease's page in the console, read once per worker process: e2e
   // records in the worker, which has the lease's id but not the session.
   const pages = new Map<string, Promise<string>>();
+  // Each leased session's keepalive, from the handover until `release`.
+  const beats = new Map<string, ReturnType<typeof setInterval>>();
 
   const client =
     (apiKey: string, apiUrl: string) =>
@@ -424,6 +437,65 @@ export function createProvider(
     }
 
     return upload;
+  };
+
+  const stopKeepingOpen = (id: string) => {
+    clearInterval(beats.get(id));
+    beats.delete(id);
+  };
+
+  /**
+   * Keeps a leased session open until `release`: one keepalive every
+   * `keepaliveMs`, never two at once. A lost one is made up by the next, so
+   * the network, a busy API (429, 5xx) and a slow answer end nothing. The
+   * API's refusal does: the session has ended, or this API has no keepalive.
+   * That is said once, in the run's output, and the keepalives stop.
+   */
+  const keepOpen = (
+    id: string,
+    api: ReturnType<typeof client>,
+    log: (line: string) => void,
+  ) => {
+    const path = `/device/sessions/${encodeURIComponent(id)}/keepalive`;
+    let busy = false;
+    const beat = async () => {
+      if (busy) return;
+      busy = true;
+      // Its own controller, held here until the answer: a slow keepalive
+      // gives way to the next one instead of holding it back.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), deps.keepaliveMs);
+      try {
+        const reply = await api('POST', path, {}, controller.signal, {
+          repeatable: true,
+        });
+        // Released while it was on its way: nothing left to say.
+        if (!beats.has(id)) return;
+        const busyApi =
+          reply.status === 408 || reply.status === 429 || reply.status >= 500;
+        if (reply.status < 300 || busyApi) return;
+        stopKeepingOpen(id);
+        const ended =
+          reply.json?.error === 'LIVE_SESSION_ENDED'
+            ? (reply.json.session as SessionBlock | undefined)
+            : undefined;
+        log(
+          ended
+            ? `session ${id} ended (${ended.release_reason ?? ended.state}) while e2e held it`
+            : failure(`keeping session ${id} open`, reply).message,
+        );
+      } catch {
+        // Not reached, or too slow: the next keepalive asks again.
+      } finally {
+        clearTimeout(timer);
+        busy = false;
+      }
+    };
+
+    const timer = setInterval(() => void beat(), deps.keepaliveMs);
+    // Never what keeps this process running: once it stops, so do these.
+    timer.unref?.();
+    beats.set(id, timer);
   };
 
   return {
@@ -550,6 +622,8 @@ export function createProvider(
           );
         }
 
+        // Held from here until release: e2e may not drive it for minutes.
+        keepOpen(session.id, api, request.log);
         return {
           daemon: engine.daemon,
           deviceId: engine.deviceId,
@@ -620,6 +694,7 @@ export function createProvider(
       // The runner's device: it is the runner's to tear down.
       if (isHosted(context.env)) return;
 
+      stopKeepingOpen(lease.id);
       const { apiKey, apiUrl } = connection(options, context.env, context.log);
       const stopped = await client(apiKey, apiUrl)(
         'DELETE',

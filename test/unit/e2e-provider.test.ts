@@ -92,6 +92,8 @@ function setup(
   const uploads: string[] = [];
   const provider = createProvider(options, {
     fetch: api.fetch,
+    // Longer than any test, so none keeps a session open unless it is about that.
+    keepaliveMs: 60_000,
     pollMs: 1,
     startTimeoutMs: 60_000,
     upload: async ({ filePath }) => {
@@ -544,6 +546,184 @@ describe('the e2e device provider', () => {
     expect(error.message).to.include('Something broke.');
   });
 
+  /**
+   * A session ends after 5 minutes without a command, and e2e can hold a
+   * device that long: it starts none until it has all of them.
+   */
+  describe('keeping a leased session open until release', () => {
+    const keepalive = 'POST /device/sessions/brave-teal-otter/keepalive';
+    const releaseContext = {
+      env: { DEVICE_CLOUD_API_KEY: 'key' },
+      log: () => {},
+      signal: new AbortController().signal,
+    };
+    const beats = (api: ReturnType<typeof fakeApi>) =>
+      api.calls.filter((c) => `${c.method} ${c.path}` === keepalive);
+    const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+    it('sends keepalives from the handover until release, and none after', async () => {
+      const { api, provider } = setup(
+        {
+          ...happyRoutes(),
+          [keepalive]: [{ body: session('ready'), status: 200 }],
+        },
+        {},
+        { keepaliveMs: 5 },
+      );
+      const lease = await provider.acquire(request());
+      expect(beats(api)).to.have.length(0);
+
+      await tick();
+      expect(beats(api).length).to.be.at.least(2);
+      expect(beats(api)[0].headers).to.include({
+        'x-app-api-key': 'key-from-env',
+      });
+
+      await provider.release(lease, releaseContext);
+      const sent = beats(api).length;
+      await tick();
+      expect(beats(api)).to.have.length(sent);
+      expect(api.calls.at(-1)).to.include({
+        method: 'DELETE',
+        path: '/device/sessions/brave-teal-otter',
+      });
+    });
+
+    it('stops, and says so in the run, once the session has ended', async () => {
+      const { api, provider } = setup(
+        {
+          ...happyRoutes(),
+          [keepalive]: [
+            {
+              body: {
+                error: 'LIVE_SESSION_ENDED',
+                message:
+                  'Device session "brave-teal-otter" has ended (max_duration). Start a new one.',
+                session: session('expired', { release_reason: 'max_duration' })
+                  .session,
+              },
+              status: 409,
+            },
+          ],
+        },
+        {},
+        { keepaliveMs: 5 },
+      );
+      const req = request();
+      await provider.acquire(req);
+
+      await tick();
+      expect(beats(api)).to.have.length(1);
+      expect(req.lines.filter((line) => line.includes('ended'))).to.deep.equal([
+        'session brave-teal-otter ended (max_duration) while e2e held it',
+      ]);
+    });
+
+    it("stops, in the API's words, when the API has no keepalive", async () => {
+      // An API from before the route: the session idles out as it always did.
+      const { api, provider } = setup(
+        {
+          ...happyRoutes(),
+          [keepalive]: [
+            {
+              body: {
+                error: 'Not Found',
+                message:
+                  'Cannot POST /device/sessions/brave-teal-otter/keepalive',
+              },
+              status: 404,
+            },
+          ],
+        },
+        {},
+        { keepaliveMs: 5 },
+      );
+      const req = request();
+      await provider.acquire(req);
+
+      await tick();
+      expect(beats(api)).to.have.length(1);
+      expect(req.lines.at(-1)).to.equal(
+        'DeviceCloud: keeping session brave-teal-otter open answered 404: Cannot POST /device/sessions/brave-teal-otter/keepalive (Not Found)',
+      );
+    });
+
+    it('keeps on through a busy API and a lost request', async () => {
+      let call = 0;
+      const routes = {
+        ...happyRoutes(),
+        [keepalive]: [
+          { body: { message: 'Too many.' }, status: 429 },
+          { body: { message: 'Down.' }, status: 503 },
+          { body: session('ready'), status: 200 },
+        ],
+      };
+      const api = fakeApi(routes);
+      const fetchWithLoss: typeof fetch = async (input, init) => {
+        if (String(input).endsWith('/keepalive') && call++ === 0)
+          throw new TypeError('fetch failed');
+        return api.fetch(input, init);
+      };
+      const { provider } = setup(
+        {},
+        {},
+        { fetch: fetchWithLoss, keepaliveMs: 5 },
+      );
+      const req = request();
+      const lease = await provider.acquire(req);
+
+      await tick(120);
+      await provider.release(lease, releaseContext);
+      expect(beats(api).length).to.be.at.least(4);
+      expect(req.lines.join('\n')).not.to.include('keeping session');
+    });
+
+    it('never sends two at once', async () => {
+      let open = 0;
+      let most = 0;
+      const api = fakeApi({
+        ...happyRoutes(),
+        [keepalive]: [{ body: session('ready'), status: 200 }],
+      });
+      const slow: typeof fetch = async (input, init) => {
+        if (!String(input).endsWith('/keepalive'))
+          return api.fetch(input, init);
+        open++;
+        most = Math.max(most, open);
+        await tick(20);
+        open--;
+        return api.fetch(input, init);
+      };
+      const { provider } = setup({}, {}, { fetch: slow, keepaliveMs: 5 });
+      const lease = await provider.acquire(request());
+
+      await tick(120);
+      await provider.release(lease, releaseContext);
+      expect(most).to.equal(1);
+      expect(beats(api).length).to.be.at.least(2);
+    });
+
+    it("keeps nothing open in a run DeviceCloud hosts: the device is the runner's", async () => {
+      const { api, provider } = setup({}, {}, { keepaliveMs: 5 });
+      const env = {
+        DCD_E2E_HOSTED: '1',
+        DCD_E2E_LEASE: JSON.stringify({
+          daemon: {
+            authToken: 'local-token',
+            baseUrl: 'http://127.0.0.1:41873',
+          },
+          deviceId: 'emulator-5554',
+          id: 'result-4711',
+          v: 1,
+        }),
+      };
+      await provider.acquire(request({ env }));
+
+      await tick();
+      expect(api.calls).to.deep.equal([]);
+    });
+  });
+
   describe('a test that records video', () => {
     const context = (attemptId = 'attempt-1') => ({
       attemptId,
@@ -722,9 +902,15 @@ describe('the e2e device provider', () => {
         [hosted({ ...lease, v: 2 }), /reads v 1/],
         [hosted({ ...lease, id: '' }), /missing its id, deviceId or daemon/],
         [hosted({ ...lease, deviceId: undefined }), /missing its id/],
-        [hosted({ ...lease, daemon: { baseUrl: 'http://127.0.0.1:1' } }), /missing its id/],
         [
-          hosted({ ...lease, daemon: { authToken: 't', baseUrl: 'file:///etc' } }),
+          hosted({ ...lease, daemon: { baseUrl: 'http://127.0.0.1:1' } }),
+          /missing its id/,
+        ],
+        [
+          hosted({
+            ...lease,
+            daemon: { authToken: 't', baseUrl: 'file:///etc' },
+          }),
           /missing its id/,
         ],
       ];
