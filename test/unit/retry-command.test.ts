@@ -4,11 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { retryCommand } from '../../src/commands/retry.js';
 import {
   failedAttemptsOfFlow,
+  failedTestsLeft,
   latestAttempts,
-  retryCommand,
-} from '../../src/commands/retry.js';
+  notRetriedCountFrom,
+  notRetriedFromResponse,
+} from '../../src/services/retry.service.js';
 import type { components } from '../../src/types/generated/schema.types.js';
 
 type ResultRow = components['schemas']['TResultResponse'];
@@ -22,6 +25,11 @@ const row = (
   status: string,
   extra: Partial<ResultRow> = {},
 ): ResultRow => ({ id, test_file_name: name, status, ...extra });
+
+/** A summary row's config naming the device it ran on. */
+const onDevice = (deviceName: string, osVersion: string): Partial<ResultRow> => ({
+  config: { deviceName, osVersion } as unknown as ResultRow['config'],
+});
 
 interface Call {
   body?: unknown;
@@ -265,11 +273,225 @@ describe('dcd retry', () => {
     expect(calls.slice(1).map((c) => c.body)).to.deep.equal([{ resultId: 10 }, { resultId: 11 }]);
     expect(JSON.parse(out)).to.deep.equal({
       retried: [
-        { name: 'flows/search.yaml', resultId: 10, retryResultId: 110 },
-        { name: 'flows/search.yaml', resultId: 11, retryResultId: 111 },
+        { device: 'pixel', name: 'flows/search.yaml', resultId: 10, retryResultId: 110 },
+        { device: 'iphone', name: 'flows/search.yaml', resultId: 11, retryResultId: 111 },
       ],
       retriedCount: 2,
       uploadId: UPLOAD,
+    });
+  });
+
+  it('names the device of each row it retried with --flow, in one branch', async () => {
+    const results = [
+      row(10, 'flows/search.yaml', 'FAILED', onDevice('Pixel 8', '34')),
+      row(11, 'flows/search.yaml', 'FAILED', onDevice('iPhone 16', '18')),
+    ];
+    stubFetch((call) =>
+      call.method === 'GET'
+        ? { body: { results }, status: 200 }
+        : { body: { id: 100 + (call.body as { resultId: number }).resultId }, status: 201 },
+    );
+
+    const { exit, out } = await run({ flow: 'search', 'upload-id': UPLOAD });
+
+    expect(exit).to.equal(0);
+    expect(out).to.include('Retried 2 tests');
+    expect(out).to.match(/flows\/search\.yaml · Pixel 8 34\s+new result 110/);
+    expect(out).to.match(/flows\/search\.yaml · iPhone 16 18\s+new result 111/);
+    expect(out.match(/⎿/g)).to.have.length(1);
+  });
+
+  describe('when the API skips some of an upload\'s failed tests and gives only a count', () => {
+    const skipped = 'Retried 2 failed test(s); 1 could not be retried';
+    // After the retry: 10 and 11 have new pending attempts, 12 is still failed.
+    const after = [
+      row(10, 'flows/a.yaml', 'FAILED'),
+      row(11, 'flows/b.yaml', 'FAILED'),
+      row(12, 'flows/c.yaml', 'FAILED', onDevice('Pixel 8', '34')),
+      row(13, 'flows/a.yaml', 'PENDING', { retry_of: 10 }),
+      row(14, 'flows/b.yaml', 'PENDING', { retry_of: 11 }),
+      row(15, 'flows/d.yaml', 'PASSED'),
+    ];
+
+    it('reads the count from the API message', () => {
+      expect(notRetriedCountFrom(skipped)).to.equal(1);
+      expect(notRetriedCountFrom('Retried 3 failed test(s)')).to.equal(0);
+      expect(notRetriedCountFrom('No failed tests to retry')).to.equal(0);
+      expect(notRetriedCountFrom(undefined)).to.equal(0);
+    });
+
+    it('takes the tests whose newest attempt is still failed as the skipped ones', () => {
+      expect(failedTestsLeft(after)).to.deep.equal([
+        { device: 'Pixel 8 34', name: 'flows/c.yaml', resultId: 12 },
+      ]);
+    });
+
+    it('lists them by result id and still exits 0', async () => {
+      const calls = stubFetch((call) =>
+        call.method === 'GET'
+          ? { body: { results: after }, status: 200 }
+          : { body: { message: skipped, retriedCount: 2, success: true }, status: 201 },
+      );
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(calls.map((c) => c.method)).to.deep.equal(['POST', 'GET']);
+      expect(out).to.include('Retried 2 failed tests');
+      expect(out).to.include('1 failed test could not be retried. Retry it with --result-id to see why:');
+      expect(out).to.match(/flows\/c\.yaml · Pixel 8 34\s+result 12/);
+      expect(out).not.to.include('flows/a.yaml');
+    });
+
+    it('adds them to --json', async () => {
+      stubFetch((call) =>
+        call.method === 'GET'
+          ? { body: { results: after }, status: 200 }
+          : { body: { message: skipped, retriedCount: 2, success: true }, status: 201 },
+      );
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(JSON.parse(out)).to.deep.equal({
+        notRetried: [{ device: 'Pixel 8 34', name: 'flows/c.yaml', resultId: 12 }],
+        notRetriedCount: 1,
+        retried: [],
+        retriedCount: 2,
+        uploadId: UPLOAD,
+      });
+    });
+
+    it('still gives the count when the results cannot be read', async () => {
+      stubFetch((call) =>
+        call.method === 'GET'
+          ? { body: { message: 'boom' }, status: 500 }
+          : { body: { message: skipped, retriedCount: 2, success: true }, status: 201 },
+      );
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(out).to.include('Retried 2 failed tests');
+      expect(out).to.include('1 failed test could not be retried. Retry it with --result-id to see why.');
+    });
+
+    it('fails when none could be retried, and lists them', async () => {
+      const allFailed = [
+        row(10, 'flows/a.yaml', 'FAILED'),
+        row(11, 'flows/b.yaml', 'FAILED'),
+        row(12, 'flows/c.yaml', 'PASSED'),
+      ];
+      stubFetch((call) =>
+        call.method === 'GET'
+          ? { body: { results: allFailed }, status: 200 }
+          : {
+              body: { message: 'Retried 0 failed test(s); 2 could not be retried', retriedCount: 0, success: true },
+              status: 201,
+            },
+      );
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(1);
+      const body = JSON.parse(out);
+      expect(body.status).to.equal('FAILED');
+      expect(body.error).to.include(`None of the 2 failed tests in upload ${UPLOAD} could be retried`);
+      expect(body.error).to.include('result 10  flows/a.yaml');
+      expect(body.error).to.include('result 11  flows/b.yaml');
+    });
+  });
+
+  describe('when the API names the tests it skipped, with reasons', () => {
+    const notRetried = [
+      {
+        device: 'iPhone 16 - 18',
+        reason: 'Binary upload deleted',
+        resultId: 12,
+        testFileName: 'flows/c.yaml',
+      },
+    ];
+
+    it('reads the list from the response', () => {
+      expect(notRetriedFromResponse({ notRetried })).to.deep.equal([
+        { device: 'iPhone 16 - 18', name: 'flows/c.yaml', reason: 'Binary upload deleted', resultId: 12 },
+      ]);
+      expect(notRetriedFromResponse({ notRetried: [] })).to.deep.equal([]);
+      expect(notRetriedFromResponse({ message: 'Retried 1 failed test(s)' })).to.equal(undefined);
+      expect(notRetriedFromResponse({ notRetried: [{ reason: 'x' }, null] })).to.deep.equal([]);
+    });
+
+    it('shows each reason without reading the results again', async () => {
+      const calls = stubFetch(() => ({
+        body: {
+          message: 'Retried 2 failed test(s); 1 could not be retried',
+          notRetried,
+          retriedCount: 2,
+          success: true,
+        },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(calls.map((c) => c.method)).to.deep.equal(['POST']);
+      expect(out).to.include('Retried 2 failed tests');
+      expect(out).to.include('1 failed test could not be retried:');
+      expect(out).not.to.include('--result-id to see why');
+      expect(out).to.match(/flows\/c\.yaml · iPhone 16 - 18\s+result 12: Binary upload deleted/);
+    });
+
+    it('trusts the list over the message, and prints nothing extra when it is empty', async () => {
+      const calls = stubFetch(() => ({
+        body: { message: 'Retried 3 failed test(s)', notRetried: [], retriedCount: 3, success: true },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(calls).to.have.length(1);
+      expect(JSON.parse(out)).to.deep.equal({ retried: [], retriedCount: 3, notRetried: [], uploadId: UPLOAD });
+    });
+
+    it('adds the reasons to --json', async () => {
+      stubFetch(() => ({
+        body: { notRetried, retriedCount: 2, success: true },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ json: true, 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(0);
+      expect(JSON.parse(out)).to.deep.equal({
+        notRetried: [
+          { device: 'iPhone 16 - 18', name: 'flows/c.yaml', reason: 'Binary upload deleted', resultId: 12 },
+        ],
+        notRetriedCount: 1,
+        retried: [],
+        retriedCount: 2,
+        uploadId: UPLOAD,
+      });
+    });
+
+    it('fails with the reasons when none could be retried', async () => {
+      stubFetch(() => ({
+        body: {
+          message: 'Retried 0 failed test(s); 1 could not be retried',
+          notRetried,
+          retriedCount: 0,
+          success: true,
+        },
+        status: 201,
+      }));
+
+      const { exit, out } = await run({ 'upload-id': UPLOAD });
+
+      expect(exit).to.equal(1);
+      expect(out).to.include(`The failed test in upload ${UPLOAD} could not be retried:`);
+      expect(out).to.include('result 12  flows/c.yaml · iPhone 16 - 18: Binary upload deleted');
+      expect(out).not.to.include('--result-id to see why');
     });
   });
 

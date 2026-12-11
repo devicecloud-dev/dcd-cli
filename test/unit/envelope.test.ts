@@ -1,103 +1,32 @@
 import { expect } from 'chai';
 
 import { resetCliConfigCache } from '../../src/config/cli-config.js';
-import {
-  createDecipheriv,
-  createPublicKey,
-  createPrivateKey,
-  diffieHellman,
-  generateKeyPairSync,
-  hkdfSync,
-  randomBytes,
-} from 'node:crypto';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  KEK_ALG_HYBRID,
   encryptEnv,
   encryptFileToPath,
   encryptFlowBuffer,
   generateDek,
   resolveKekPublicKey,
   wrapDek,
+  wrapDekHybridWith,
 } from '../../src/utils/envelope.js';
-
-/**
- * Reference implementation of the platform *decrypt* half (as implemented in
- * dcd `api/src/common/crypto/envelope.ts` and `simulators/gateways/
- * EnvelopeGateway.ts`). If the CLI's ciphertext round-trips through this, it is
- * byte-compatible with the platform.
- */
-const SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
-const PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
-const HKDF_INFO = Buffer.from('dcd-binary-dek-wrap-v1', 'ascii');
-
-function refDecryptContainer(ciphertext: Buffer, dek: Buffer): Buffer {
-  expect(ciphertext.subarray(0, 4).toString('ascii')).to.equal('DCDE');
-  expect(ciphertext.readUInt8(4)).to.equal(1); // container version
-  const chunkSize = ciphertext.readUInt32BE(6);
-  const noncePrefix = ciphertext.subarray(10, 17);
-  const body = ciphertext.subarray(17);
-  const segBytes = chunkSize + 16;
-
-  const out: Buffer[] = [];
-  let off = 0;
-  let index = 0;
-  while (off < body.length) {
-    const end = Math.min(off + segBytes, body.length);
-    const seg = body.subarray(off, end);
-    const isLast = end >= body.length;
-    const ct = seg.subarray(0, seg.length - 16);
-    const tag = seg.subarray(seg.length - 16);
-    const nonce = Buffer.alloc(12);
-    noncePrefix.copy(nonce, 0, 0, 7);
-    nonce.writeUInt32BE(index, 7);
-    nonce.writeUInt8(isLast ? 1 : 0, 11);
-    const d = createDecipheriv('aes-256-gcm', dek, nonce);
-    d.setAuthTag(tag);
-    out.push(Buffer.concat([d.update(ct), d.final()]));
-    off = end;
-    index += 1;
-  }
-  return Buffer.concat(out);
-}
-
-function refUnwrapDek(wrappedB64: string, kekPrivRaw: Buffer): Buffer {
-  const kekPriv = createPrivateKey({
-    key: Buffer.concat([PKCS8_PREFIX, kekPrivRaw]),
-    format: 'der',
-    type: 'pkcs8',
-  });
-  const blob = Buffer.from(wrappedB64, 'base64');
-  const ephPubRaw = blob.subarray(0, 32);
-  const iv = blob.subarray(32, 44);
-  const ct = blob.subarray(44, 76);
-  const tag = blob.subarray(76, 92);
-  const ephPub = createPublicKey({
-    key: Buffer.concat([SPKI_PREFIX, ephPubRaw]),
-    format: 'der',
-    type: 'spki',
-  });
-  const shared = diffieHellman({ privateKey: kekPriv, publicKey: ephPub });
-  const key = Buffer.from(
-    hkdfSync('sha256', shared, Buffer.alloc(0), HKDF_INFO, 32),
-  );
-  const d = createDecipheriv('aes-256-gcm', key, iv);
-  d.setAuthTag(tag);
-  return Buffer.concat([d.update(ct), d.final()]);
-}
-
-function rawX25519(): { privRaw: Buffer; pubRaw: Buffer } {
-  const { publicKey, privateKey } = generateKeyPairSync('x25519');
-  return {
-    pubRaw: publicKey
-      .export({ type: 'spki', format: 'der' })
-      .subarray(SPKI_PREFIX.length),
-    privRaw: privateKey
-      .export({ type: 'pkcs8', format: 'der' })
-      .subarray(PKCS8_PREFIX.length),
-  };
-}
+import { KNOWN_ANSWER } from '../fixtures/envelope-v2/known-answer.js';
+import {
+  type HybridKek,
+  mlkemPublicFromSeed,
+  nodeHasMlKem,
+  rawHybridKek,
+  rawX25519,
+  refDecryptContainer,
+  refUnwrapDek,
+  refUnwrapDekV2,
+} from '../helpers/envelope-reference.js';
 
 describe('binary envelope encryption (#1138)', () => {
   let dir: string;
@@ -196,7 +125,7 @@ describe('binary envelope encryption (#1138)', () => {
       const kek = await resolveKekPublicKey('https://api.example.test/');
       expect(kek).to.not.equal(null);
       expect(kek!.version).to.equal(4);
-      expect(kek!.keyRaw.equals(pubRaw)).to.equal(true);
+      expect(kek!.x25519.equals(pubRaw)).to.equal(true);
       expect(requested).to.deep.equal(['https://api.example.test/cli-config']);
 
       const dek = generateDek();
@@ -258,4 +187,145 @@ describe('flow + env envelope encryption (#1151, #1152)', () => {
     // Independent sealed boxes → the wrapped keys must differ.
     expect(flow.enc.wrapped_key).to.not.equal(env.wrapped_key);
   });
+});
+
+describe('hybrid x25519-mlkem768 wrap (envelope v2)', () => {
+  afterEach(() => {
+    delete process.env.DCD_BINARY_KEK_PUBLIC;
+  });
+
+  async function hybridKekFromOverride(version: number, kek: HybridKek) {
+    process.env.DCD_BINARY_KEK_PUBLIC = `${version}:${kek.pubRaw.toString('base64')}`;
+    const resolved = await resolveKekPublicKey('https://api.devicecloud.dev');
+    expect(resolved?.alg).to.equal(KEK_ALG_HYBRID);
+    return resolved!;
+  }
+
+  it('wraps a DEK that only the matching hybrid KEK unwraps', async () => {
+    const kek = rawHybridKek();
+    const resolved = await hybridKekFromOverride(5, kek);
+
+    const dek = generateDek();
+    const envelope = wrapDek(dek, resolved);
+    expect(envelope).to.have.keys(['v', 'alg', 'kek', 'wrapped_key']);
+    expect(envelope.v).to.equal(2);
+    expect(envelope.alg).to.equal('x25519-mlkem768');
+    expect(envelope.kek).to.equal(5);
+    expect(Buffer.from(envelope.wrapped_key, 'base64')).to.have.length(1180);
+    expect(refUnwrapDekV2(envelope.wrapped_key, kek).equals(dek)).to.equal(true);
+  });
+
+  it('needs both private halves: the wrong ML-KEM or the wrong X25519 key fails', async () => {
+    const kek = rawHybridKek();
+    const other = rawHybridKek();
+    const envelope = wrapDek(generateDek(), await hybridKekFromOverride(1, kek));
+
+    expect(() =>
+      refUnwrapDekV2(envelope.wrapped_key, { ...kek, mlkemSeed: other.mlkemSeed }),
+    ).to.throw();
+    expect(() =>
+      refUnwrapDekV2(envelope.wrapped_key, { ...kek, x25519PrivRaw: other.x25519PrivRaw }),
+    ).to.throw();
+  });
+
+  it('draws fresh randomness for every wrap', async () => {
+    const resolved = await hybridKekFromOverride(1, rawHybridKek());
+    const dek = generateDek();
+    const a = Buffer.from(wrapDek(dek, resolved).wrapped_key, 'base64');
+    const b = Buffer.from(wrapDek(dek, resolved).wrapped_key, 'base64');
+    expect(a.subarray(0, 1088).equals(b.subarray(0, 1088))).to.equal(false); // ML-KEM ct
+    expect(a.subarray(1088, 1120).equals(b.subarray(1088, 1120))).to.equal(false); // eph pub
+    expect(a.subarray(1120, 1132).equals(b.subarray(1120, 1132))).to.equal(false); // iv
+  });
+
+  it('keeps the v1 X25519 envelope exactly as it was (no alg field)', async () => {
+    const { pubRaw } = rawX25519();
+    process.env.DCD_BINARY_KEK_PUBLIC = `1:${pubRaw.toString('base64')}`;
+    const kek = (await resolveKekPublicKey('https://api.devicecloud.dev'))!;
+    expect(kek.alg).to.equal('x25519');
+    const envelope = wrapDek(generateDek(), kek);
+    expect(envelope).to.have.keys(['v', 'kek', 'wrapped_key']);
+    expect(Buffer.from(envelope.wrapped_key, 'base64')).to.have.length(92);
+  });
+
+  it('encrypts a flow zip and the env map under v2, in the same version-1 container', async () => {
+    const kek = rawHybridKek();
+    const resolved = await hybridKekFromOverride(9, kek);
+
+    const zip = randomBytes(5000);
+    const flow = encryptFlowBuffer(zip, resolved);
+    expect(flow.enc).to.include({ v: 2, alg: 'x25519-mlkem768', kek: 9 });
+    expect(flow.ciphertext.subarray(0, 4).toString('ascii')).to.equal('DCDE');
+    expect(flow.ciphertext.readUInt8(4)).to.equal(1); // container version: unchanged
+    expect(flow.ciphertext.readUInt8(5)).to.equal(9); // KEK version
+    const flowDek = refUnwrapDekV2(flow.enc.wrapped_key, kek);
+    expect(refDecryptContainer(flow.ciphertext, flowDek).equals(zip)).to.equal(true);
+
+    const env = { API_TOKEN: 'secret', EMPTY: '' };
+    const sealed = encryptEnv(env, resolved);
+    expect(sealed).to.have.keys(['v', 'alg', 'kek', 'wrapped_key', 'ciphertext']);
+    expect(sealed).to.include({ v: 2, alg: 'x25519-mlkem768', kek: 9 });
+    const envDek = refUnwrapDekV2(sealed.wrapped_key, kek);
+    const plain = refDecryptContainer(Buffer.from(sealed.ciphertext, 'base64'), envDek);
+    expect(JSON.parse(plain.toString('utf8'))).to.deep.equal(env);
+  });
+
+  it('encrypts a binary file under v2', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'dcd-enc-v2-'));
+    try {
+      const kek = rawHybridKek();
+      const resolved = await hybridKekFromOverride(3, kek);
+      const plaintext = randomBytes(4096 + 17);
+      const src = path.join(dir, 'app.bin');
+      const dest = path.join(dir, 'app.enc');
+      await writeFile(src, plaintext);
+
+      const dek = generateDek();
+      const envelope = wrapDek(dek, resolved);
+      await encryptFileToPath(src, dest, dek, resolved.version, 1024);
+
+      const unwrapped = refUnwrapDekV2(envelope.wrapped_key, kek);
+      expect(refDecryptContainer(await readFile(dest), unwrapped).equals(plaintext)).to.equal(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('matches the known-answer vector', () => {
+    const kek = rawHybridKek({
+      mlkemSeed: KNOWN_ANSWER.mlkemSeed,
+      x25519PrivRaw: KNOWN_ANSWER.x25519Priv,
+    });
+    const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    expect(sha256(kek.pubRaw)).to.equal(KNOWN_ANSWER.kekPublicSha256);
+
+    const envelope = wrapDekHybridWith(
+      KNOWN_ANSWER.dek,
+      {
+        alg: KEK_ALG_HYBRID,
+        mlkem: kek.pubRaw.subarray(0, 1184),
+        version: KNOWN_ANSWER.version,
+        x25519: kek.pubRaw.subarray(1184),
+      },
+      {
+        ephemeralPrivate: KNOWN_ANSWER.ephemeralPriv,
+        iv: KNOWN_ANSWER.iv,
+        mlkemRandomness: KNOWN_ANSWER.mlkemRandomness,
+      },
+    );
+    expect(sha256(Buffer.from(envelope.wrapped_key, 'base64'))).to.equal(
+      KNOWN_ANSWER.wrappedSha256,
+    );
+    expect(refUnwrapDekV2(envelope.wrapped_key, kek).equals(KNOWN_ANSWER.dek)).to.equal(true);
+  });
+
+  (nodeHasMlKem ? it : it.skip)(
+    'agrees with OpenSSL on the ML-KEM-768 public key for a seed',
+    () => {
+      const seed = randomBytes(64);
+      expect(
+        Buffer.from(ml_kem768.keygen(seed).publicKey).equals(mlkemPublicFromSeed(seed)),
+      ).to.equal(true);
+    },
+  );
 });

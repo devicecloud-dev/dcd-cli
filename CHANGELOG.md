@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.18.0](https://github.com/devicecloud-dev/dcd-cli/compare/v5.17.0...v5.18.0) (2026-12-11)
+
+
+### Features
+
+* **cloud:** run e2e projects with --framework e2e (experimental) ([#397](https://github.com/devicecloud-dev/dcd-cli/issues/397)) ([aa65114](https://github.com/devicecloud-dev/dcd-cli/commit/aa6511447fd75131566fe4dccfa723049c54cd11))
+* **e2e:** ask for the agent-device version this e2e speaks ([#396](https://github.com/devicecloud-dev/dcd-cli/issues/396)) ([9c6b9c8](https://github.com/devicecloud-dev/dcd-cli/commit/9c6b9c8b3cbf7cfafcc329c00dde821077091edc))
+* **e2e:** keep a leased session open until release ([#399](https://github.com/devicecloud-dev/dcd-cli/issues/399)) ([abf433a](https://github.com/devicecloud-dev/dcd-cli/commit/abf433a30cac2957b76514a1816b08c8c4896efa))
+* **encryption:** accept a hybrid X25519 + ML-KEM-768 KEK and wrap uploads with it ([#400](https://github.com/devicecloud-dev/dcd-cli/issues/400)) ([3fb20a5](https://github.com/devicecloud-dev/dcd-cli/commit/3fb20a5a73ea04d865736922144453453e4504c6))
+* **mcp:** add dcd_retry_test to retry failed tests over MCP ([#393](https://github.com/devicecloud-dev/dcd-cli/issues/393)) ([23e2923](https://github.com/devicecloud-dev/dcd-cli/commit/23e2923c41109a6d5b8f2f713c32ac4ecc351a46))
+* **retry:** show why each skipped test could not be retried ([#390](https://github.com/devicecloud-dev/dcd-cli/issues/390)) ([92bfb95](https://github.com/devicecloud-dev/dcd-cli/commit/92bfb951096fad2674d9a8869117462ed61f46dc))
+
+
+### Bug Fixes
+
+* **download:** cancel a bundle response the download gives up on ([#391](https://github.com/devicecloud-dev/dcd-cli/issues/391)) ([b715a84](https://github.com/devicecloud-dev/dcd-cli/commit/b715a8419f4f1cb0184c13d563ce07fd5b910ef8))
+* **install:** require a release signature unless the version is pinned ([#394](https://github.com/devicecloud-dev/dcd-cli/issues/394)) ([906ad6b](https://github.com/devicecloud-dev/dcd-cli/commit/906ad6b66415a8a3ebf0f7f3cfb4869e33594b6e))
+* **retry:** name the tests an upload retry skipped, and each row's device ([#388](https://github.com/devicecloud-dev/dcd-cli/issues/388)) ([55019f3](https://github.com/devicecloud-dev/dcd-cli/commit/55019f302ba632ca4107fe2265983aaa78c1558c))
+
 ## [5.17.0](https://github.com/devicecloud-dev/dcd-cli/compare/v5.16.0...v5.17.0) (2026-12-07)
 
 

@@ -12,7 +12,7 @@
 #   DCD_REQUIRE_SIGNATURE
 #                     Set to any value to refuse to install when the release
 #                     signature can't be checked (no openssl, or a release from
-#                     before releases were signed)
+#                     before releases were signed, pinned with DCD_VERSION)
 #
 # Every release since FIRST_SIGNED (below) carries SHA256SUMS.sig, a signature
 # over its SHA256SUMS. When openssl is available, the installer checks it with
@@ -25,8 +25,9 @@
 set -eu
 
 # The first release published with SHA256SUMS.sig. A release at or above it
-# with no signature is refused; an older one installs with a warning. A
-# prerelease of this version counts as older.
+# with no signature is refused. An older one installs with a warning, but only
+# when DCD_VERSION pins it: the latest release on a channel always needs a
+# signature. A prerelease of this version counts as older.
 FIRST_SIGNED=5.17.0
 
 # >>> release keys >>>
@@ -161,7 +162,9 @@ sha256_of() {
 }
 
 # Whether version $1 is at or above $2 (both X.Y.Z, $1 may have a prerelease
-# part). A prerelease of $2 counts as below it.
+# part). A prerelease of $2 counts as below it. A part of $1 too long for the
+# shell's integers counts as at or above, so that version needs a signature:
+# shells disagree on such numbers (some fail the comparison, some wrap).
 version_at_least() {
   vc_core=${1%%-*}
   if [ "$vc_core" = "$2" ] && [ "$vc_core" != "$1" ]; then
@@ -172,6 +175,11 @@ version_at_least() {
   # shellcheck disable=SC2086 # split on the dots on purpose
   set -- $vc_core $2
   IFS=$vc_ifs
+  for vc_part in "$1" "$2" "$3"; do
+    case "$vc_part" in
+      ??????????*) return 0 ;;
+    esac
+  done
   if [ "$1" -ne "$4" ]; then [ "$1" -gt "$4" ]; return; fi
   if [ "$2" -ne "$5" ]; then [ "$2" -gt "$5" ]; return; fi
   [ "$3" -ge "$6" ]
@@ -192,7 +200,10 @@ signature_unchecked() {
 # signature) and for keys this script doesn't know are skipped.
 check_release_signature() {
   if [ "$1" = 404 ]; then
-    if version_at_least "$version" "$FIRST_SIGNED"; then
+    # Only a version the user pinned may come from before signing. The
+    # manifest that names the latest version comes from the same host as the
+    # release files, so it must not be able to choose an unsigned one.
+    if [ "$channel" != pinned ] || version_at_least "$version" "$FIRST_SIGNED"; then
       err "Release $version has no SHA256SUMS.sig. It may still be publishing, so try again in a few minutes. If this persists, don't install it: report it to DeviceCloud support."
     fi
     signature_unchecked "release $version is older than signed releases ($FIRST_SIGNED)"

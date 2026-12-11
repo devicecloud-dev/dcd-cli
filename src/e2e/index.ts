@@ -13,6 +13,10 @@
  * `DEVICE_CLOUD_API_KEY` from the run's environment. Early access: the
  * organization needs it turned on by DeviceCloud.
  *
+ * The same config also runs under `dcd cloud --framework e2e`, where
+ * DeviceCloud runs the tests itself: there the provider hands e2e the device
+ * the run already has, and needs no key.
+ *
  * Importing this module has no side effects; it does not start the CLI.
  */
 import { uploadLocalApp } from '../utils/app-upload.js';
@@ -41,6 +45,8 @@ export function deviceCloud(
 ): DeviceCloudProvider {
   return createProvider(options, {
     fetch: (input, init) => fetch(input, init),
+    // Five a window: a session ends after 5 minutes without a command.
+    keepaliveMs: 60_000,
     pollMs: 3000,
     startTimeoutMs: 20 * 60_000,
     upload: ({ apiKey, apiUrl, filePath, log }) =>
