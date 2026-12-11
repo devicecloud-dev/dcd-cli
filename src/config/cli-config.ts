@@ -6,7 +6,11 @@
  * - `supabase_publishable_key` (dcd#1112): see ./supabase-key.ts.
  * - `binary_kek_public_key` (dcd#1138): the newest KEK public key the API
  *   publishes for client-side envelope encryption, with the version the API
- *   unwraps it with. Absent when the API publishes none.
+ *   unwraps it with. Absent when the API publishes none. Always X25519.
+ * - `binary_kek_public_keys`: KEK public keys of other algorithms, each tagged
+ *   with its `alg`. This CLI uses an `x25519-mlkem768` entry when one is listed
+ *   and skips algorithms it doesn't know. A new field, so that CLIs that only
+ *   read `binary_kek_public_key` keep working.
  *
  * Fetched once per process per API URL and kept in memory only. It is
  * deliberately not cached on disk: a stale Supabase key makes GoTrue answer a
@@ -21,6 +25,7 @@ export interface CliConfig {
   supabase_url?: string;
   supabase_publishable_key?: string;
   binary_kek_public_key?: { version: number; key: string };
+  binary_kek_public_keys?: Array<{ alg: string; version: number; key: string }>;
 }
 
 const cache = new Map<string, Promise<CliConfig>>();
