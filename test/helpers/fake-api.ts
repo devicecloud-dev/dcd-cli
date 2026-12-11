@@ -15,6 +15,8 @@ export const FAKE_API_KEY = 'test-api-key';
 export const FAKE_UPLOAD_ID = '11111111-2222-4333-8444-555555555555';
 export const FAKE_BINARY_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 export const FAKE_KEK_VERSION = 9;
+/** The version of the hybrid KEK, served only when DCD_TEST_KEK_HYBRID_PUBLIC is set. */
+export const FAKE_HYBRID_KEK_VERSION = 10;
 export const FAKE_B2_UPLOAD_URL = 'https://b2.invalid/b2api/v2/b2_upload_file/fake-bucket';
 /** Any host: the CLI picks its storage host by environment. */
 export const TUS_PATH = '/storage/v1/upload/resumable';
@@ -243,6 +245,18 @@ export function respond(request: FakeRequest): null | Response {
         key: process.env.DCD_TEST_KEK_PUBLIC,
         version: FAKE_KEK_VERSION,
       },
+      // A hybrid key beside it, as an API that has one publishes it.
+      ...(process.env.DCD_TEST_KEK_HYBRID_PUBLIC
+        ? {
+            binary_kek_public_keys: [
+              {
+                alg: 'x25519-mlkem768',
+                key: process.env.DCD_TEST_KEK_HYBRID_PUBLIC,
+                version: FAKE_HYBRID_KEK_VERSION,
+              },
+            ],
+          }
+        : {}),
       supabase_publishable_key: 'sb_publishable_test',
     });
   }

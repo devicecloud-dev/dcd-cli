@@ -1,5 +1,8 @@
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import {
+  type KeyObject,
   createCipheriv,
+  createPrivateKey,
   createPublicKey,
   diffieHellman,
   generateKeyPairSync,
@@ -10,33 +13,78 @@ import { open, stat } from 'node:fs/promises';
 import { cliConfigUrl, getCliConfig } from '../config/cli-config.js';
 
 /**
- * Client-side envelope encryption of app binaries before upload (dcd#1138).
+ * Client-side envelope encryption of uploads (app binaries, flow zips and the
+ * `--env` map) before they leave the machine.
  *
  * The CLI is the *encrypt* half of the contract; the platform (api +
  * simulators, in the `dcd` repo) is the *decrypt* half. This module MUST stay
  * byte-compatible with `api/src/common/crypto/envelope.ts` — the wire format is
  * specified in `dcd/docs/binary-envelope-encryption.md`.
  *
- * Scheme: a per-upload random 256-bit DEK encrypts the binary (chunked
- * AES-256-GCM); the DEK is wrapped with the X25519 KEK public key the API
- * publishes on `GET /cli-config` (sealed box). Only the platform API holds the
- * KEK private half, so every storage/transport tier sees ciphertext only.
+ * Scheme: a per-upload random 256-bit DEK encrypts the payload (chunked
+ * AES-256-GCM, the DCDE container below); the DEK is then wrapped to the KEK
+ * public key the API publishes on `GET /cli-config`. Only the API holds the KEK
+ * private half, so every storage/transport tier sees ciphertext only.
+ *
+ * Two wraps exist. The envelope's `v` says which one was used:
+ *
+ * - `v: 1`, X25519 only (no `alg` field). HKDF-SHA256 info
+ *   `dcd-binary-dek-wrap-v1`. `wrapped_key` is base64 of
+ *   `eph_pub(32) ‖ iv(12) ‖ ct(32) ‖ tag(16)` = 92 bytes.
+ *
+ * - `v: 2`, `alg: "x25519-mlkem768"`: hybrid X25519 + ML-KEM-768 (FIPS 203), so
+ *   unwrapping needs both to be broken. The KEK public key is
+ *   `mlkem_pk(1184) ‖ x25519_pk(32)` = 1216 bytes. To wrap:
+ *     (mlkem_ct, ss_M) = ML-KEM-768.Encaps(mlkem_pk)
+ *     ss_X = X25519(eph_priv, x25519_pk)
+ *     key  = HKDF-SHA256(ikm = ss_M ‖ ss_X ‖ eph_pub ‖ x25519_pk, salt = empty,
+ *                        info = "dcd-binary-dek-wrap-v2", L = 32)
+ *     ct ‖ tag = AES-256-GCM(key, iv, DEK)
+ *   `wrapped_key` is base64 of `mlkem_ct(1088) ‖ eph_pub(32) ‖ iv(12) ‖ ct(32) ‖
+ *   tag(16)` = 1180 bytes. The ephemeral and recipient X25519 keys go into the
+ *   HKDF input as in X-Wing, since a raw X25519 shared secret does not bind
+ *   them; ML-KEM's shared secret already binds its own ciphertext.
+ *   From `v: 2` on, `alg` names the wrap, so a later algorithm needs a new
+ *   `alg` value and no new envelope version.
+ *
+ * Both wraps use the same DCDE container (format version 1), so whoever
+ * decrypts the payload with a released DEK never sees the difference.
  */
 
 const MAGIC = Buffer.from('DCDE', 'ascii');
+/** DCDE container format version: the header byte readers check. */
 const CONTAINER_VERSION = 1;
+/** Envelope `v` of an X25519-only wrap (no `alg` field). */
+const ENVELOPE_V1 = 1;
+/** Envelope `v` from which `alg` names the wrap. */
+const ENVELOPE_V2 = 2;
 const NONCE_LEN = 12;
 const NONCE_PREFIX_LEN = 7;
 const DEK_LEN = 32;
 export const CHUNK_SIZE = 1024 * 1024; // 1 MiB plaintext segments
 
-const HKDF_INFO = Buffer.from('dcd-binary-dek-wrap-v1', 'ascii');
-// DER prefix that turns a raw 32-byte X25519 public key into an importable SPKI.
+const HKDF_INFO_V1 = Buffer.from('dcd-binary-dek-wrap-v1', 'ascii');
+const HKDF_INFO_V2 = Buffer.from('dcd-binary-dek-wrap-v2', 'ascii');
+// DER prefixes that turn raw 32-byte X25519 keys into importable SPKI / PKCS#8.
 const SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
+const PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
+
+const X25519_KEY_LEN = 32;
+const MLKEM768_PUBLIC_LEN = 1184;
+const HYBRID_PUBLIC_LEN = MLKEM768_PUBLIC_LEN + X25519_KEY_LEN;
+/** The container header stores the KEK version in one byte. */
+const MAX_KEK_VERSION = 255;
+
+/** X25519 only: the `v: 1` wrap. */
+export const KEK_ALG_X25519 = 'x25519';
+/** Hybrid X25519 + ML-KEM-768: the `v: 2` wrap. */
+export const KEK_ALG_HYBRID = 'x25519-mlkem768';
 
 /** `binaries.metadata.enc` / `uploads.metadata.enc` shape (binary + flow zip). */
 export interface BinaryEnvelope {
   v: number;
+  /** Set from `v: 2` on: the wrap that produced `wrapped_key`. */
+  alg?: string;
   kek: number;
   wrapped_key: string;
 }
@@ -118,13 +166,47 @@ export async function checkKekForEncryption(
   };
 }
 
-/** KEK public key (raw 32-byte X25519) + the version the API unwraps it with. */
-interface KekPublicKey {
-  version: number;
-  keyRaw: Buffer;
+/**
+ * A KEK public key, its algorithm, and the version the API unwraps it with.
+ * Raw keys: X25519 is 32 bytes, ML-KEM-768 is 1184 (FIPS 203 encapsulation key).
+ */
+export type KekPublicKey =
+  | { alg: typeof KEK_ALG_X25519; version: number; x25519: Buffer }
+  | {
+      alg: typeof KEK_ALG_HYBRID;
+      version: number;
+      mlkem: Buffer;
+      x25519: Buffer;
+    };
+
+/** A KEK version the container header can carry (one byte). */
+function isKekVersion(version: unknown): version is number {
+  return (
+    Number.isInteger(version) &&
+    (version as number) >= 0 &&
+    (version as number) <= MAX_KEK_VERSION
+  );
 }
 
-function x25519PublicFromRaw(raw: Buffer) {
+/** Split raw public key bytes into a KEK, or null when the length doesn't fit `alg`. */
+function kekFromRaw(
+  alg: KekPublicKey['alg'],
+  version: number,
+  raw: Buffer,
+): KekPublicKey | null {
+  if (alg === KEK_ALG_X25519) {
+    return raw.length === X25519_KEY_LEN ? { alg, version, x25519: raw } : null;
+  }
+  if (raw.length !== HYBRID_PUBLIC_LEN) return null;
+  return {
+    alg,
+    version,
+    mlkem: raw.subarray(0, MLKEM768_PUBLIC_LEN),
+    x25519: raw.subarray(MLKEM768_PUBLIC_LEN),
+  };
+}
+
+function x25519PublicFromRaw(raw: Buffer): KeyObject {
   return createPublicKey({
     key: Buffer.concat([SPKI_PREFIX, raw]),
     format: 'der',
@@ -132,14 +214,69 @@ function x25519PublicFromRaw(raw: Buffer) {
   });
 }
 
+function x25519PrivateFromRaw(raw: Buffer): KeyObject {
+  return createPrivateKey({
+    key: Buffer.concat([PKCS8_PREFIX, raw]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+}
+
+function x25519RawPublic(publicKey: KeyObject): Buffer {
+  return publicKey
+    .export({ type: 'spki', format: 'der' })
+    .subarray(SPKI_PREFIX.length);
+}
+
+/**
+ * The newest well-formed hybrid KEK in `/cli-config`'s `binary_kek_public_keys`,
+ * or null when it lists none. Entries of an algorithm this CLI doesn't know are
+ * skipped, so the API can add one without breaking this release; a malformed
+ * hybrid entry throws, as a malformed `binary_kek_public_key` does.
+ */
+function publishedHybridKek(
+  published: unknown,
+  apiUrl: string,
+): KekPublicKey | null {
+  if (published === undefined || published === null) return null;
+  const malformed = (what: string) =>
+    new Error(
+      `CLI config from ${cliConfigUrl(apiUrl)} has a malformed binary_kek_public_keys: ${what}`,
+    );
+  if (!Array.isArray(published)) throw malformed('expected an array');
+
+  let newest: KekPublicKey | null = null;
+  for (const entry of published as unknown[]) {
+    if (!entry || typeof entry !== 'object') continue;
+    const { alg, version, key } = entry as {
+      alg?: unknown;
+      version?: unknown;
+      key?: unknown;
+    };
+    if (alg !== KEK_ALG_HYBRID) continue;
+    const raw = typeof key === 'string' ? Buffer.from(key, 'base64') : Buffer.alloc(0);
+    const kek = isKekVersion(version) ? kekFromRaw(KEK_ALG_HYBRID, version, raw) : null;
+    if (!kek) {
+      throw malformed(
+        `expected { alg: "${KEK_ALG_HYBRID}", version: integer 0-${MAX_KEK_VERSION}, key: base64 1216-byte ML-KEM-768 + X25519 public key }`,
+      );
+    }
+    if (!newest || kek.version > newest.version) newest = kek;
+  }
+  return newest;
+}
+
 /**
  * Resolve the KEK public key for the API behind `apiUrl`. Order:
  *   1. `DCD_BINARY_KEK_PUBLIC` env override (`<version>:<base64>`, e.g. `1:AAAA…`)
  *      — lets the feature be exercised against an API that publishes nothing.
- *   2. `binary_kek_public_key` from the API's own `GET /cli-config` (dcd#1138):
- *      the newest KEK the API holds the private half of. Fetched once per
- *      process (see ../config/cli-config.ts), so a KEK rotation is an env
- *      change on the API and never a CLI release.
+ *      A 32-byte key is X25519; a 1216-byte key is hybrid ML-KEM-768 + X25519.
+ *   2. The API's own `GET /cli-config`, fetched once per process (see
+ *      ../config/cli-config.ts), so a KEK rotation is an env change on the API
+ *      and never a CLI release:
+ *      a. a hybrid key from `binary_kek_public_keys`, when it lists one;
+ *      b. else the X25519 `binary_kek_public_key`, which is also what CLIs
+ *         without hybrid support read.
  * Returns null when the API publishes no key (encryption cannot proceed).
  * Throws when the API cannot be asked, or publishes something malformed.
  */
@@ -148,53 +285,125 @@ export async function resolveKekPublicKey(apiUrl: string): Promise<KekPublicKey 
   if (override) {
     const [versionPart, b64] = override.split(':');
     const version = Number(versionPart);
-    if (b64 && Number.isInteger(version)) {
-      const keyRaw = Buffer.from(b64, 'base64');
-      if (keyRaw.length === 32) return { version, keyRaw };
+    if (b64 && isKekVersion(version)) {
+      const raw = Buffer.from(b64, 'base64');
+      const kek =
+        kekFromRaw(KEK_ALG_X25519, version, raw) ??
+        kekFromRaw(KEK_ALG_HYBRID, version, raw);
+      if (kek) return kek;
     }
     throw new Error(
-      'DCD_BINARY_KEK_PUBLIC must be "<version>:<base64 32-byte X25519 public key>"',
+      `DCD_BINARY_KEK_PUBLIC must be "<version>:<base64 public key>": a version from 0 to ${MAX_KEK_VERSION}, and a 32-byte X25519 or 1216-byte ML-KEM-768 + X25519 public key`,
     );
   }
 
-  const published = (await getCliConfig(apiUrl)).binary_kek_public_key;
+  const config = await getCliConfig(apiUrl);
+  const hybrid = publishedHybridKek(config.binary_kek_public_keys, apiUrl);
+  if (hybrid) return hybrid;
+
+  const published = config.binary_kek_public_key;
   if (published === undefined || published === null) return null;
   const { version, key } = published as { version?: unknown; key?: unknown };
-  const keyRaw = typeof key === 'string' ? Buffer.from(key, 'base64') : Buffer.alloc(0);
-  if (!Number.isInteger(version) || keyRaw.length !== 32) {
+  const raw = typeof key === 'string' ? Buffer.from(key, 'base64') : Buffer.alloc(0);
+  const kek = isKekVersion(version) ? kekFromRaw(KEK_ALG_X25519, version, raw) : null;
+  if (!kek) {
     throw new Error(
-      `CLI config from ${cliConfigUrl(apiUrl)} has a malformed binary_kek_public_key; expected { version: integer, key: base64 32-byte X25519 public key }`,
+      `CLI config from ${cliConfigUrl(apiUrl)} has a malformed binary_kek_public_key; expected { version: integer 0-${MAX_KEK_VERSION}, key: base64 32-byte X25519 public key }`,
     );
   }
-  return { version: version as number, keyRaw };
+  return kek;
+}
+
+/** Seal `dek` under `key` with AES-256-GCM: `ct(32) ‖ tag(16)`. */
+function sealDek(dek: Buffer, key: Buffer, iv: Buffer): Buffer {
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(dek), cipher.final()]);
+  return Buffer.concat([ct, cipher.getAuthTag()]);
 }
 
 /**
- * Wrap a DEK for the given KEK public key (X25519 sealed box). Produces base64 of
- * `ephPub(32) || iv(12) || ciphertext(32) || tag(16)`.
+ * Wrap a DEK for the given KEK public key: the `v: 1` X25519 sealed box or the
+ * `v: 2` hybrid wrap, as the KEK's algorithm says. Formats in the module comment.
  */
 export function wrapDek(dek: Buffer, kek: KekPublicKey): BinaryEnvelope {
+  if (kek.alg === KEK_ALG_HYBRID) {
+    return wrapDekHybridWith(dek, kek, {
+      ephemeralPrivate: generateKeyPairSync('x25519').privateKey,
+      iv: randomBytes(NONCE_LEN),
+      mlkemRandomness: randomBytes(32),
+    });
+  }
+
   const eph = generateKeyPairSync('x25519');
-  const ephPubRaw = eph.publicKey
-    .export({ type: 'spki', format: 'der' })
-    .subarray(SPKI_PREFIX.length);
   const shared = diffieHellman({
     privateKey: eph.privateKey,
-    publicKey: x25519PublicFromRaw(kek.keyRaw),
+    publicKey: x25519PublicFromRaw(kek.x25519),
   });
   const key = Buffer.from(
-    hkdfSync('sha256', shared, Buffer.alloc(0), HKDF_INFO, 32),
+    hkdfSync('sha256', shared, Buffer.alloc(0), HKDF_INFO_V1, 32),
   );
   const iv = randomBytes(NONCE_LEN);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const ct = Buffer.concat([cipher.update(dek), cipher.final()]);
   const wrapped = Buffer.concat([
-    ephPubRaw,
+    x25519RawPublic(eph.publicKey),
     iv,
-    ct,
-    cipher.getAuthTag(),
+    sealDek(dek, key, iv),
   ]).toString('base64');
-  return { v: CONTAINER_VERSION, kek: kek.version, wrapped_key: wrapped };
+  return { v: ENVELOPE_V1, kek: kek.version, wrapped_key: wrapped };
+}
+
+/** The random inputs of a hybrid wrap; see {@link wrapDekHybridWith}. */
+export interface HybridWrapRandomness {
+  /** Ephemeral X25519 private key: a KeyObject, or its raw 32 bytes. */
+  ephemeralPrivate: Buffer | KeyObject;
+  /** The 32-byte message ML-KEM-768 encapsulation draws (FIPS 203 `m`). */
+  mlkemRandomness: Uint8Array;
+  /** The 12-byte AES-GCM nonce. */
+  iv: Buffer;
+}
+
+/**
+ * The `v: 2` hybrid wrap with its randomness supplied, so known-answer tests
+ * can pin its exact bytes. Production code calls {@link wrapDek}, which draws
+ * fresh randomness for every wrap: reusing any of these values is unsafe.
+ */
+export function wrapDekHybridWith(
+  dek: Buffer,
+  kek: Extract<KekPublicKey, { alg: typeof KEK_ALG_HYBRID }>,
+  randomness: HybridWrapRandomness,
+): BinaryEnvelope {
+  const { cipherText: mlkemCt, sharedSecret: ssM } = ml_kem768.encapsulate(
+    kek.mlkem,
+    randomness.mlkemRandomness,
+  );
+  const ephPrivate = Buffer.isBuffer(randomness.ephemeralPrivate)
+    ? x25519PrivateFromRaw(randomness.ephemeralPrivate)
+    : randomness.ephemeralPrivate;
+  const ephPubRaw = x25519RawPublic(createPublicKey(ephPrivate));
+  const ssX = diffieHellman({
+    privateKey: ephPrivate,
+    publicKey: x25519PublicFromRaw(kek.x25519),
+  });
+  const key = Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.concat([ssM, ssX, ephPubRaw, kek.x25519]),
+      Buffer.alloc(0),
+      HKDF_INFO_V2,
+      32,
+    ),
+  );
+  const wrapped = Buffer.concat([
+    mlkemCt,
+    ephPubRaw,
+    randomness.iv,
+    sealDek(dek, key, randomness.iv),
+  ]).toString('base64');
+  return {
+    v: ENVELOPE_V2,
+    alg: KEK_ALG_HYBRID,
+    kek: kek.version,
+    wrapped_key: wrapped,
+  };
 }
 
 function segmentNonce(
@@ -339,18 +548,13 @@ export function encryptEnv(
   kek: KekPublicKey,
 ): EnvEnvelope {
   const dek = generateDek();
-  const { wrapped_key } = wrapDek(dek, kek);
+  const wrapped = wrapDek(dek, kek);
   const container = encryptToContainer(
     Buffer.from(JSON.stringify(env), 'utf8'),
     dek,
     kek.version,
   );
-  return {
-    v: CONTAINER_VERSION,
-    kek: kek.version,
-    wrapped_key,
-    ciphertext: container.toString('base64'),
-  };
+  return { ...wrapped, ciphertext: container.toString('base64') };
 }
 
 /** Generate a fresh per-upload DEK. */
