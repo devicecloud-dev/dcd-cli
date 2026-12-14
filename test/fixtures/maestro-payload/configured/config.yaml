@@ -1,0 +1,19 @@
+flows:
+  - '*.yaml'
+  - 'nested/*.yaml'
+includeTags:
+  - nightly
+excludeTags:
+  - flaky
+executionOrder:
+  continueOnFailure: false
+  flowsOrder:
+    - Sign up
+    - first-purchase
+includedPaths:
+  - 'data/*.json'
+platform:
+  android:
+    disableAnimations: true
+  ios:
+    disableAnimations: false

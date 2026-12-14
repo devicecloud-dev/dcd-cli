@@ -292,7 +292,7 @@ async function encryptUploadSource(
   const cipherPath = path.join(cleanupDir, 'binary.enc');
 
   if (debug) {
-    console.log(`[DEBUG] Encrypting binary with KEK v${kek.version} -> ${cipherPath}`);
+    console.log(`[DEBUG] Encrypting binary with ${kek.alg} KEK v${kek.version} -> ${cipherPath}`);
   }
 
   await encryptFileToPath(source.diskPath, cipherPath, dek, kek.version);

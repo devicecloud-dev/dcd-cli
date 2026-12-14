@@ -1,0 +1,5 @@
+excludeTags:
+  - wip
+platform:
+  ios:
+    disableAnimations: true

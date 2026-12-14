@@ -1,0 +1,7 @@
+appId: dev.example.shop
+tags:
+  - nightly
+  - flaky
+---
+- tapOn: Search
+- assertVisible: Results

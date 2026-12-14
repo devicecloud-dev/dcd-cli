@@ -52,7 +52,7 @@ export { flowFileBundle } from '../utils/device-bundle.js';
  * themselves in their own descriptions.
  */
 const INSTRUCTIONS =
-  'DeviceCloud tools. dcd_* tools run Maestro test suites in the cloud: dcd_list_devices shows what you can test on, dcd_run_cloud_test submits flows (billable), and dcd_get_status follows a run. dcd_get_team_settings reads the team settings and limits. Any other tools describe their own use. Where a tool takes a path to a local file (an app build, a flow file or a directory), this server uploads it for you.';
+  'DeviceCloud tools. dcd_* tools run Maestro test suites in the cloud: dcd_list_devices shows what you can test on, dcd_run_cloud_test submits flows (billable), dcd_retry_test runs failed tests again (free), and dcd_get_status follows a run. dcd_get_team_settings reads the team settings and limits. Any other tools describe their own use. Where a tool takes a path to a local file (an app build, a flow file or a directory), this server uploads it for you.';
 
 /** The header the API reads a connection's name from. */
 export const CLIENT_INSTANCE_HEADER = 'x-dcd-client-instance';

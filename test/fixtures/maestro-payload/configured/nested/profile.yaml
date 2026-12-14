@@ -1,0 +1,6 @@
+appId: dev.example.shop
+tags:
+  - nightly
+---
+- tapOn: Profile
+- assertVisible: Your details

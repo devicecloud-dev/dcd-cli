@@ -58,8 +58,9 @@ export function clearContextCache(): void {
 }
 
 /**
- * Read-only mode hides the only state-changing / billable tool
- * (`dcd_run_cloud_test`). Recommended for autonomous or untrusted agents.
+ * Read-only mode hides the tools that start tests on devices: the billable
+ * `dcd_run_cloud_test` and `dcd_retry_test`. Recommended for autonomous or
+ * untrusted agents.
  */
 export function isReadOnly(): boolean {
   return (

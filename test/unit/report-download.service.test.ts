@@ -769,7 +769,57 @@ describe('ReportDownloadService', () => {
         expect(fallbacks).to.deep.equal([]);
         expect(calls.some((c) => c.url.endsWith('/download'))).to.be.false;
       });
+
+      // In a process that keeps running (the MCP server), a bundle response
+      // nobody reads or cancels holds its connection open, with the server
+      // stalled behind it, until a timeout somewhere closes it.
+      it('cancels the bundle response when it cannot write the destination', async () => {
+        const bundle = endlessBody();
+        mockBundleFetch();
+        routeBundleTo(() => new Response(bundle.body, { status: 200 }));
+        const blocker = path.join(tempDir, 'blocker-cancel.txt');
+        fs.writeFileSync(blocker, 'x');
+
+        const result = await service.downloadArtifacts({
+          ...BASE,
+          artifactsPath: path.join(blocker, 'artifacts.zip'),
+          downloadType: 'ALL',
+        });
+
+        expect(result.ok).to.be.false;
+        await bundle.cancelled;
+      });
     });
+
+    /** A body that streams until it is cancelled, like a large bundle. */
+    function endlessBody(): { body: ReadableStream<Uint8Array>; cancelled: Promise<void> } {
+      let onCancel!: () => void;
+      const cancelled = new Promise<void>((resolve) => {
+        onCancel = resolve;
+      });
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          onCancel();
+        },
+        pull(controller) {
+          controller.enqueue(new Uint8Array(1024));
+        },
+      });
+      // Fail the test, rather than hang it, if the body is never cancelled.
+      const timeout = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('the bundle response was never cancelled')), 2000).unref();
+      });
+      return { body, cancelled: Promise.race([cancelled, timeout]) };
+    }
+
+    /** Answer the bundle URL with `respond`; everything else as mockBundleFetch set up. */
+    function routeBundleTo(respond: () => Response) {
+      const routed = globalThis.fetch;
+      globalThis.fetch = (async (input: URL | string, init?: RequestInit) =>
+        input.toString() === 'https://cdn.example.com/bundle'
+          ? respond()
+          : routed(input, init)) as typeof fetch;
+    }
 
     describe('records why it fell back', () => {
       const download = (name: string) =>
@@ -818,6 +868,23 @@ describe('ReportDownloadService', () => {
           reason: 'bundle_http_error',
           status: 502,
         });
+        expect(fs.readFileSync(outPath).equals(INLINE_ZIP)).to.be.true;
+      });
+
+      it('cancels a non-OK bundle response before falling back', async () => {
+        const bundle = endlessBody();
+        mockBundleFetch();
+        routeBundleTo(() => new Response(bundle.body, { status: 502 }));
+        const outPath = path.join(tempDir, 'bundle-502-cancel.zip');
+
+        await service.downloadArtifacts({
+          ...BASE,
+          artifactsPath: outPath,
+          downloadType: 'ALL',
+        });
+
+        await bundle.cancelled;
+        expect(fallbacks[0]).to.include({ reason: 'bundle_http_error' });
         expect(fs.readFileSync(outPath).equals(INLINE_ZIP)).to.be.true;
       });
 

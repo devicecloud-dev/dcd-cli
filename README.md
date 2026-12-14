@@ -121,10 +121,13 @@ The tools that take a local path read and write only inside the folder the serve
 | `dcd_download_artifacts` | Download a run's artifacts/report to disk, inside the working directory |
 | `dcd_get_team_settings` | Read your team's settings: concurrency, test runtime, integrations and more |
 | `dcd_run_cloud_test` | Submit a flow to run on the cloud (**billable**) |
+| `dcd_retry_test` | Retry a run's failed tests: all of them, one flow or one result (free) |
 
 By default `dcd_run_cloud_test` is async: it returns an `uploadId` immediately, which you poll with `dcd_get_status`. Pass `wait: true` (bounded by `waitTimeoutSeconds`) to block until completion, or `dryRun: true` to preview the flows without submitting.
 
-**Read-only mode.** `dcd_run_cloud_test` consumes test minutes, so it is annotated as non-read-only/destructive (clients can prompt before calling it). To hide it entirely, which is recommended for autonomous or untrusted agents, add `--read-only` after `mcp` in the args (or pass it to `dcd mcp install`), or set `DCD_MCP_READONLY=1` in `env`.
+`dcd_retry_test` does what [`dcd retry`](https://docs.devicecloud.dev/cli-reference/retry) does: give it an `uploadId` to retry every failed test in that run, an `uploadId` and a `flow` to retry one flow, or a `resultId` to retry one result. The retries run in the same upload, so you follow them with `dcd_get_status` too.
+
+**Read-only mode.** `dcd_run_cloud_test` consumes test minutes, so it is annotated as non-read-only/destructive (clients can prompt before calling it). `dcd_retry_test` is free but also starts tests, so it is annotated as non-read-only. To hide both, which is recommended for autonomous or untrusted agents, add `--read-only` after `mcp` in the args (or pass it to `dcd mcp install`), or set `DCD_MCP_READONLY=1` in `env`.
 
 ### `dcd-mcp`
 
@@ -164,6 +167,8 @@ export default {
 ```
 
 Run `npx e2e run` with `DEVICE_CLOUD_API_KEY` set. The provider uploads `appPath` once per run and each session installs it, so e2e installs nothing itself. To use a build you already uploaded, pass `deviceCloud({ appBinaryId })`. It also takes `model`, `os`, `maxDurationMin`, and `locale` (such as `en_US`) for the device's language and region, set before your build is installed. Each session's console link is printed as the run starts, and the session is stopped when e2e is done with it.
+
+Each e2e release drives devices through one exact version of agent-device, and a session runs the version your e2e asks for. DeviceCloud runs the versions behind `@e2e-dev/mobile` 0.12.8 and 0.13.1; with any other the session start is refused, before a device is leased, with a message naming the versions that work. The list is also in `GET /results/compatibility/data`, under `agentDevice`. A session that comes up on another version than your e2e asked for is stopped at once, and the run fails with both versions named.
 
 With e2e's `video` option on (any setting but `'off'`), each test's video in e2e's report is a console link to that test's part of the session's recording. The session is recorded as one video, so the link plays the part from the test's start to its end; it works once the session has ended and its video has uploaded, for as long as the session's files are kept.
 

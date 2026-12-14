@@ -41,7 +41,7 @@ function parseResult(result: { content: Array<{ type: string; text?: string }>; 
 
 describe('MCP Server Integration Tests', () => {
   describe('tool discovery', () => {
-    it('lists all six tools by default', async () => {
+    it('lists all seven tools by default', async () => {
       const { client, ready } = connect();
       await ready;
       try {
@@ -53,6 +53,7 @@ describe('MCP Server Integration Tests', () => {
           'dcd_get_team_settings',
           'dcd_list_devices',
           'dcd_list_runs',
+          'dcd_retry_test',
           'dcd_run_cloud_test',
         ]);
       } finally {
@@ -60,13 +61,14 @@ describe('MCP Server Integration Tests', () => {
       }
     });
 
-    it('hides the billable run tool in read-only mode', async () => {
+    it('hides the tools that start tests in read-only mode', async () => {
       const { client, ready } = connect(['--read-only']);
       await ready;
       try {
         const { tools } = await client.listTools();
         const names = tools.map((t) => t.name);
         expect(names).to.not.include('dcd_run_cloud_test');
+        expect(names).to.not.include('dcd_retry_test');
         expect(names).to.include('dcd_list_runs');
       } finally {
         await client.close();

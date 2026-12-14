@@ -6,6 +6,7 @@ import {
   checkKekForEncryption,
   resolveKekPublicKey,
 } from '../../src/utils/envelope.js';
+import { rawHybridKek } from '../helpers/envelope-reference.js';
 
 /**
  * The KEK public key comes from the API the upload goes to (dcd#1138): its
@@ -54,7 +55,7 @@ describe('KEK public key from /cli-config', () => {
 
       const kek = await resolveKekPublicKey('https://my-proxy.corp.test/devicecloud');
       expect(kek?.version).to.equal(2);
-      expect(kek?.keyRaw.toString('base64')).to.equal(key);
+      expect(kek?.x25519.toString('base64')).to.equal(key);
       expect(requested).to.deep.equal(['https://my-proxy.corp.test/devicecloud/cli-config']);
     });
 
@@ -120,6 +121,103 @@ describe('KEK public key from /cli-config', () => {
         message = (error as Error).message;
       }
       expect(message).to.contain('DCD_BINARY_KEK_PUBLIC must be');
+    });
+  });
+
+  describe('resolveKekPublicKey with a hybrid key', () => {
+    const hybridKey = () => rawHybridKek().pubRaw.toString('base64');
+
+    async function failureOf(apiUrl = 'https://api.example.com'): Promise<string> {
+      try {
+        await resolveKekPublicKey(apiUrl);
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return '';
+    }
+
+    it('prefers a hybrid key from binary_kek_public_keys over the X25519 one', async () => {
+      const key = hybridKey();
+      stubFetch(() =>
+        json({
+          binary_kek_public_key: { version: 2, key: rawPublicKey() },
+          binary_kek_public_keys: [{ alg: 'x25519-mlkem768', version: 3, key }],
+        }),
+      );
+
+      const kek = await resolveKekPublicKey('https://api.example.com');
+      expect(kek?.alg).to.equal('x25519-mlkem768');
+      expect(kek?.version).to.equal(3);
+      if (kek?.alg !== 'x25519-mlkem768') throw new Error('expected a hybrid KEK');
+      expect(Buffer.concat([kek.mlkem, kek.x25519]).toString('base64')).to.equal(key);
+    });
+
+    it('takes the newest hybrid key when several are listed', async () => {
+      stubFetch(() =>
+        json({
+          binary_kek_public_keys: [
+            { alg: 'x25519-mlkem768', version: 3, key: hybridKey() },
+            { alg: 'x25519-mlkem768', version: 5, key: hybridKey() },
+            { alg: 'x25519-mlkem768', version: 4, key: hybridKey() },
+          ],
+        }),
+      );
+      expect((await resolveKekPublicKey('https://api.example.com'))?.version).to.equal(5);
+    });
+
+    it('skips algorithms it does not know and falls back to the X25519 key', async () => {
+      stubFetch(() =>
+        json({
+          binary_kek_public_key: { version: 2, key: rawPublicKey() },
+          binary_kek_public_keys: [{ alg: 'some-future-kem', version: 9, key: 'anything' }],
+        }),
+      );
+      const kek = await resolveKekPublicKey('https://api.example.com');
+      expect(kek?.alg).to.equal('x25519');
+      expect(kek?.version).to.equal(2);
+    });
+
+    it('rejects a malformed hybrid entry rather than wrapping with it', async () => {
+      stubFetch(() =>
+        json({
+          binary_kek_public_key: { version: 2, key: rawPublicKey() },
+          binary_kek_public_keys: [{ alg: 'x25519-mlkem768', version: 3, key: rawPublicKey() }],
+        }),
+      );
+      expect(await failureOf()).to.contain('malformed binary_kek_public_keys');
+    });
+
+    it('rejects a binary_kek_public_keys that is not a list', async () => {
+      stubFetch(() => json({ binary_kek_public_keys: { alg: 'x25519-mlkem768' } }));
+      expect(await failureOf()).to.contain('malformed binary_kek_public_keys');
+    });
+
+    it('rejects a KEK version the container header cannot carry', async () => {
+      stubFetch(() =>
+        json({ binary_kek_public_keys: [{ alg: 'x25519-mlkem768', version: 256, key: hybridKey() }] }),
+      );
+      expect(await failureOf()).to.contain('malformed binary_kek_public_keys');
+
+      resetCliConfigCache();
+      stubFetch(() => json({ binary_kek_public_key: { version: 256, key: rawPublicKey() } }));
+      expect(await failureOf()).to.contain('malformed binary_kek_public_key');
+    });
+
+    it('reads a 1216-byte DCD_BINARY_KEK_PUBLIC as a hybrid key', async () => {
+      process.env.DCD_BINARY_KEK_PUBLIC = `8:${hybridKey()}`;
+      stubFetch(() => json({}));
+      const kek = await resolveKekPublicKey('https://api.example.com');
+      expect(kek?.alg).to.equal('x25519-mlkem768');
+      expect(kek?.version).to.equal(8);
+      expect(requested).to.deep.equal([]);
+    });
+
+    it('rejects a DCD_BINARY_KEK_PUBLIC of any other length, or an out-of-range version', async () => {
+      process.env.DCD_BINARY_KEK_PUBLIC = `1:${Buffer.alloc(100, 1).toString('base64')}`;
+      expect(await failureOf()).to.contain('DCD_BINARY_KEK_PUBLIC must be');
+
+      process.env.DCD_BINARY_KEK_PUBLIC = `300:${rawPublicKey()}`;
+      expect(await failureOf()).to.contain('DCD_BINARY_KEK_PUBLIC must be');
     });
   });
 

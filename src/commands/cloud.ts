@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
 import {
+  FRAMEWORK_OPTIONS,
   RETIRED_RUNNER_TYPES,
   RUNNER_TYPE_OPTIONS,
 } from '../config/flags/execution.flags.js';
@@ -68,6 +69,7 @@ import {
   getConsoleUrl,
 } from '../utils/styling.js';
 import { type Field, ui } from '../utils/ui.js';
+import { refuseMaestroOnlyFlags, runE2eCloud } from './cloud-e2e.js';
 
 // Suppress punycode deprecation warning (caused by whatwg, supabase dependency).
 // Every other warning must still reach the user — removeAllListeners drops
@@ -271,6 +273,14 @@ export const cloudCommand = defineCommand({
       const ghRepoName = args['repo-name'] as string | undefined;
       const ghPrNumber = args['pr-number'] as string | undefined;
       const ghPrUrl = args['pr-url'] as string | undefined;
+      // Maestro unless --framework says otherwise. Everything e2e is behind
+      // `framework === 'e2e'`, so a Maestro run takes the path it always has.
+      const framework = validateEnum(
+        args.framework as string | undefined,
+        FRAMEWORK_OPTIONS,
+        'framework',
+      );
+      const e2eTarget = (args.target as string | undefined) || undefined;
 
       debugFlag = debug;
       jsonFile = jsonFileFlag;
@@ -304,6 +314,24 @@ export const cloudCommand = defineCommand({
 
       if (appFile && appUrl) {
         throw new CliError('--app-file and --app-url are mutually exclusive');
+      }
+
+      if (e2eTarget && framework !== 'e2e') {
+        throw new CliError('--target requires --framework e2e');
+      }
+
+      if (framework === 'e2e') {
+        refuseMaestroOnlyFlags({
+          allurePath,
+          configFile,
+          deviceMatrixCells: deviceMatrix.length,
+          excludeFlows,
+          htmlPath,
+          maestroChromeOnboarding,
+          maestroVersion,
+          moropoApiKey,
+          report,
+        });
       }
 
       if (json) {
@@ -487,7 +515,74 @@ export const cloudCommand = defineCommand({
       }
 
       if (!flowFile) {
-        throw new CliError('You must provide a flow file');
+        throw new CliError(
+          framework === 'e2e'
+            ? 'You must provide the e2e project: its folder, or a test file or folder inside it'
+            : 'You must provide a flow file',
+        );
+      }
+
+      if (framework === 'e2e') {
+        // The rest of an e2e run is its own (cloud-e2e.ts): nothing below
+        // this point runs for it.
+        await runE2eCloud({
+          androidApiLevel,
+          androidDevice,
+          androidNoSnapshot,
+          apiUrl,
+          appBinaryId,
+          appFile: appBinaryId ? undefined : finalAppFile,
+          args,
+          artifactsPath,
+          async,
+          auth,
+          cancelPrevious,
+          ciContext,
+          cliVersion,
+          compatibilityData,
+          debug,
+          deviceLocale,
+          disableAnimations,
+          downloadArtifacts,
+          dryRun,
+          encrypt,
+          env,
+          excludeTags,
+          googlePlay,
+          ignoreShaCheck,
+          includeTags,
+          iOSDevice,
+          iOSVersion,
+          json,
+          jsonFile: jsonFileFlag,
+          jsonFileName,
+          junitPath,
+          metadata: [
+            ...(ghBranch ? [`gh_branch=${ghBranch}`] : []),
+            ...(ghCommitSha ? [`gh_sha=${ghCommitSha}`] : []),
+            ...(ghRepoName ? [`gh_repo=${ghRepoName}`] : []),
+            ...(ghPrNumber ? [`gh_pr_number=${ghPrNumber}`] : []),
+            ...(ghPrUrl ? [`gh_pr_url=${ghPrUrl}`] : []),
+            ...metadata,
+          ],
+          name,
+          orientation,
+          out,
+          priority,
+          projectPath: flowFile,
+          quiet,
+          renderEngine,
+          report,
+          retry,
+          runnerType,
+          setOutput(result) {
+            output = result;
+          },
+          showCrosshairs,
+          target: e2eTarget,
+          warnOut,
+        });
+        return;
       }
 
       // Render DB-driven notices (deprecation/warn/info/marketing) the API

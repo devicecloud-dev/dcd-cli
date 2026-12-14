@@ -13,6 +13,22 @@ export interface CompatibilityData {
   };
   /** Active CLI notices, piggybacked onto the compatibility response by the API. */
   notices?: Notice[];
+  /**
+   * What `--framework e2e` can run. Absent from an API that predates it, and
+   * `supportedVersions` is empty while it is not switched on: both mean no.
+   */
+  e2e?: {
+    /** The exact `e2e` and `@e2e-dev/mobile` pairs, each with the agent-device version it pins. */
+    supportedVersions?: Array<{
+      agentDevice: string;
+      e2e: string;
+      mobile: string;
+    }>;
+    /** The most tests (result rows) one upload may have. */
+    maxTests?: number;
+    /** The largest project upload, in bytes. */
+    maxProjectBytes?: number;
+  };
 }
 
 let cachedCompatibilityData: CompatibilityData | null = null;

@@ -1,4 +1,4 @@
-import { createWriteStream, mkdirSync } from 'node:fs';
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
@@ -295,19 +295,31 @@ export const ApiGateway = {
       throw new Error(`${operation}: server response contained no body to download`);
     }
 
-    // Handle tilde expansion for home directory
-    const expandedPath = expandHome(destinationPath);
+    let fileStream: WriteStream;
+    try {
+      // Handle tilde expansion for home directory
+      const expandedPath = expandHome(destinationPath);
 
-    // Create directory structure if it doesn't exist
-    const directory = path.dirname(expandedPath);
-    if (directory !== '.') {
-      mkdirSync(directory, { recursive: true });
+      // Create directory structure if it doesn't exist
+      const directory = path.dirname(expandedPath);
+      if (directory !== '.') {
+        mkdirSync(directory, { recursive: true });
+      }
+
+      // Use 'w' flag to overwrite existing files instead of failing.
+      fileStream = createWriteStream(expandedPath, { flags: 'w' });
+    } catch (error) {
+      // Nothing will read the body now, so cancel it. Left alone, the
+      // connection stays open with the server stalled behind it, and in a
+      // process that keeps running (the MCP server) that lasts until a
+      // timeout somewhere closes it, minutes later.
+      await res.body.cancel(error).catch(() => {});
+      throw error;
     }
 
-    // Use 'w' flag to overwrite existing files instead of failing.
     // pipeline (unlike .pipe) propagates source-stream errors, so a
-    // mid-download network failure rejects instead of hanging forever.
-    const fileStream = createWriteStream(expandedPath, { flags: 'w' });
+    // mid-download network failure rejects instead of hanging forever. A
+    // failure on either side destroys both, which cancels the body.
     await pipeline(
       Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
       fileStream,
@@ -433,6 +445,8 @@ export const ApiGateway = {
       return failure('bundle_request_failed', errorDetail(error));
     }
     if (!zipRes.ok) {
+      // Nothing reads this body; cancel it so the connection isn't held open.
+      await zipRes.body?.cancel().catch(() => {});
       return failure('bundle_http_error', { status: zipRes.status });
     }
 
@@ -1116,6 +1130,55 @@ export const ApiGateway = {
       if (error instanceof Error && error.name === 'TimeoutError') {
         const timeout = new Error(
           `Failed to submit test flows: no response from the API within ${this.submitAttemptTimeoutMs / 1000}s`,
+          { cause: error },
+        );
+        timeout.name = 'SubmitTimeoutError';
+        throw timeout;
+      }
+
+      throw error;
+    }
+  },
+
+  /**
+   * Submits an e2e run that references an already-uploaded project zip
+   * (`POST /uploads/submitE2eTest`). The answer has the flow submit's shape,
+   * and the API answers a repeat of the same submission with the run it
+   * already created, so `submitWithRetry` applies here too. A 404 means the
+   * API predates e2e: there is nothing to fall back to.
+   */
+  async submitE2eTest(
+    baseUrl: string,
+    auth: AuthContext,
+    body: Record<string, unknown>,
+  ) {
+    const url = `${baseUrl}/uploads/submitE2eTest`;
+    try {
+      const res = await fetch(url, {
+        body: JSON.stringify(body),
+        headers: {
+          'content-type': 'application/json',
+          ...auth.headers,
+        },
+        method: 'POST',
+        signal: AbortSignal.timeout(this.submitAttemptTimeoutMs),
+      });
+      if (!res.ok) {
+        await this.handleApiError(res, 'Failed to submit e2e tests');
+      }
+
+      return await parseJsonResponse<{
+        message?: string;
+        results?: components['schemas']['IDBResult'][];
+      }>(res, 'Failed to submit e2e tests');
+    } catch (error) {
+      if (error instanceof TypeError && error.message === 'fetch failed') {
+        throw this.enhanceFetchError(error, url);
+      }
+
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        const timeout = new Error(
+          `Failed to submit e2e tests: no response from the API within ${this.submitAttemptTimeoutMs / 1000}s`,
           { cause: error },
         );
         timeout.name = 'SubmitTimeoutError';

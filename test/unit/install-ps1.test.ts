@@ -166,6 +166,36 @@ describe('install.ps1 release signature check', function () {
         expect(strict.output).to.include('DCD_REQUIRE_SIGNATURE is set');
       });
 
+      // Only a version the user pinned may come from before signing: the
+      // manifest that names the latest version is served by the same host as
+      // the release files, so it can't choose to skip the signature.
+      it('refuses an unsigned release that the stable channel names, even one from before signing', async () => {
+        server.latest.stable = '8.0.0';
+        server.releases.set('8.0.0', { dir: 'stable', omit: ['SHA256SUMS.sig'] });
+        const run = await install(shell);
+        expect(run.status).to.not.equal(0);
+        expect(run.output).to.include('Release 8.0.0 has no SHA256SUMS.sig');
+        expect(run.installed).to.equal(null);
+      });
+
+      it('refuses an unsigned prerelease that the beta channel names, even one from before signing', async () => {
+        server.latest.beta = `${FIRST_SIGNED}-beta.1`;
+        server.releases.set(`${FIRST_SIGNED}-beta.1`, { dir: 'beta', omit: ['SHA256SUMS.sig'] });
+        const run = await install(shell, { DCD_BETA: '1' });
+        expect(run.status).to.not.equal(0);
+        expect(run.output).to.include(`Release ${FIRST_SIGNED}-beta.1 has no SHA256SUMS.sig`);
+        expect(run.installed).to.equal(null);
+      });
+
+      it('treats a version number too large for [version] as signed', async () => {
+        const huge = Array.from({ length: 3 }, () => '9'.repeat(20)).join('.');
+        server.releases.set(huge, { dir: 'stable', omit: ['SHA256SUMS.sig'] });
+        const run = await install(shell, { DCD_VERSION: huge });
+        expect(run.status).to.not.equal(0);
+        expect(run.output).to.include(`Release ${huge} has no SHA256SUMS.sig`);
+        expect(run.installed).to.equal(null);
+      });
+
       it('refuses a prerelease offered on the stable channel', async () => {
         server.latest.stable = '9.9.1-beta.1';
         server.releases.set('9.9.1-beta.1', { dir: 'beta' });

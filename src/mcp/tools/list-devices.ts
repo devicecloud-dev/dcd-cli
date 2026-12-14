@@ -30,6 +30,8 @@ export function registerListDevices(server: McpServer): void {
           android: data.android,
           androidPlay: data.androidPlay,
           maestro: data.maestro,
+          // Only once the API runs e2e: the exact version pairs it takes.
+          ...(data.e2e?.supportedVersions?.length ? { e2e: data.e2e } : {}),
         });
       }),
   );

@@ -103,6 +103,12 @@ jobs:
       working-directory: ./cli
       run: bun scripts/verify-release.ts --vectors
 
+    # The hybrid upload envelope wrap on that same Bun: its node:crypto does the
+    # X25519, HKDF and AES-GCM half and must give the pinned known answer.
+    - name: Check the envelope wrap on the shipped Bun
+      working-directory: ./cli
+      run: bun scripts/check-envelope.ts
+
     - name: Note skipped integration tests
       run: echo "::notice::Integration tests are not run in CI — they need a mock of the dcd API, and this public repo does not reach into the private one. Lint, typecheck, unit tests, build and audit all ran."
 
@@ -115,7 +121,10 @@ jobs:
       run: pnpm audit --audit-level moderate
 
   # The ML-DSA half of the release-signature tests, which skip on Node 22 (it
-  # has no ML-DSA). Node 24 is also what signs releases.
+  # has no ML-DSA). Node 24 is also what signs releases. The envelope tests run
+  # here too: on Node 24 their reference unwrap does ML-KEM through OpenSSL,
+  # independently of the noble code the CLI ships (on Node 22 it has to use
+  # noble).
   release-signing:
     runs-on: ubuntu-latest
     steps:
@@ -139,6 +148,11 @@ jobs:
       run: >-
         pnpm exec mocha --no-config --node-option import=tsx/esm --extension ts --timeout 60000
         test/unit/release-signature.test.ts test/unit/upgrade.test.ts test/unit/install-sh.test.ts
+
+    - name: Envelope tests, with ML-KEM through OpenSSL
+      run: >-
+        pnpm exec mocha --no-config --node-option import=tsx/esm --extension ts --timeout 60000
+        test/unit/envelope.test.ts test/unit/kek-from-api.test.ts test/unit/hybrid-kek-cloud.test.ts
 
   # install.ps1 under Windows PowerShell 5.1 and PowerShell 7, against the
   # signed test releases. Only CI runs these: the installer writes the user PATH.

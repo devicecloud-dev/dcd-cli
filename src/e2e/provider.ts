@@ -12,11 +12,27 @@
  * is. e2e then drives the device directly, so its calls do not pass through
  * the API's command queue. `release` stops the session.
  *
+ * From the handover until `release`, the provider keeps the session open
+ * (`POST /device/sessions/:id/keepalive`, once a minute). A session ends
+ * after 5 minutes without a command, and e2e can hold a device that long
+ * without one: it starts no device until it has all of them, so a device
+ * leased while another was still queued waited unused, and e2e's own reads
+ * (screenshots, the screen's elements) count as no command. If this process
+ * stops, so do the keepalives, and the session ends idle as before. The
+ * session never runs past its maximum length.
+ *
  * When a test records video, `record` gives e2e a link for it instead of a
  * file: the session's page in the DeviceCloud console, at that test's part of
  * the session's own recording (`?from=&to=`, clock times). The recording is
  * one video for the whole session, finished when the session ends, so no
  * per-test file exists when the test does.
+ *
+ * A run that DeviceCloud itself hosts (`dcd cloud --framework e2e`) is the
+ * exception to all of that. There e2e runs on a DeviceCloud runner, beside a
+ * device that is already up with the build installed, and the runner says so
+ * in the run's environment (`DCD_E2E_LEASE`). The provider then hands e2e
+ * that device and starts, bills and stops nothing, so one config serves both
+ * ways of running.
  *
  * The types below describe e2e's provider contract (`DeviceProvider` in
  * `@e2e-dev/mobile`) by shape, for the fields this provider uses, so the
@@ -144,6 +160,8 @@ export interface ProviderDeps {
   pollMs: number;
   /** How long a session may take to be ready: queued, starting, installing. */
   startTimeoutMs: number;
+  /** Between keepalives to a leased session, from the handover until `release`. */
+  keepaliveMs: number;
   /** The clock, in ms. `Date.now` without. */
   now?: () => number;
 }
@@ -235,6 +253,75 @@ function connection(
   return { apiKey, apiUrl: check.origin };
 }
 
+/**
+ * Set by a DeviceCloud runner for a run it hosts: `DCD_E2E_HOSTED` is `1`,
+ * and `DCD_E2E_LEASE` is the device as JSON,
+ * `{ "v": 1, "id", "deviceId", "daemon": { "baseUrl", "authToken" } }`.
+ */
+const HOSTED_FLAG = 'DCD_E2E_HOSTED';
+const HOSTED_LEASE = 'DCD_E2E_LEASE';
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Whether DeviceCloud hosts this run, so its device is the runner's to start and stop. */
+const isHosted = (env: Env): boolean =>
+  env[HOSTED_FLAG] === '1' || Boolean(env[HOSTED_LEASE]);
+
+/**
+ * The device a hosted run was given, or undefined for a run that is not
+ * hosted. A hosted run without a usable device is an error, never a reason to
+ * start a session: that would bill a second device for a test that already
+ * has one.
+ */
+export function hostedLease(env: Env): E2eDeviceLease | undefined {
+  if (!isHosted(env)) return undefined;
+  const raw = env[HOSTED_LEASE];
+  if (!raw) {
+    throw new Error(
+      `DeviceCloud: this run is hosted by DeviceCloud (${HOSTED_FLAG} is set) but was given no device (${HOSTED_LEASE} is not). The runner sets both; do not set either yourself.`,
+    );
+  }
+
+  let lease: {
+    daemon?: { authToken?: unknown; baseUrl?: unknown };
+    deviceId?: unknown;
+    id?: unknown;
+    v?: unknown;
+  } | null;
+  try {
+    lease = JSON.parse(raw) as typeof lease;
+  } catch {
+    throw new Error(`DeviceCloud: ${HOSTED_LEASE} is not JSON.`);
+  }
+
+  const text = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0;
+  if (typeof lease !== 'object' || lease === null || lease.v !== 1) {
+    throw new Error(
+      `DeviceCloud: ${HOSTED_LEASE} is not a device this version of @devicecloud.dev/dcd can read (it reads v 1). Update @devicecloud.dev/dcd in the project.`,
+    );
+  }
+
+  const { daemon, deviceId, id } = lease;
+  if (
+    !text(id) ||
+    !text(deviceId) ||
+    !text(daemon?.authToken) ||
+    !text(daemon?.baseUrl) ||
+    !/^https?:\/\//.test(daemon.baseUrl)
+  ) {
+    throw new Error(
+      `DeviceCloud: ${HOSTED_LEASE} is missing its id, deviceId or daemon.`,
+    );
+  }
+
+  return {
+    daemon: { authToken: daemon.authToken, baseUrl: daemon.baseUrl },
+    deviceId,
+    id,
+  };
+}
+
 /** A locale as the API takes it, `en_US`, from that or `en-US`. */
 const LOCALE = /^[a-z]{2,3}_[A-Z]{2}$/;
 
@@ -262,6 +349,8 @@ export function createProvider(
   // Each lease's page in the console, read once per worker process: e2e
   // records in the worker, which has the lease's id but not the session.
   const pages = new Map<string, Promise<string>>();
+  // Each leased session's keepalive, from the handover until `release`.
+  const beats = new Map<string, ReturnType<typeof setInterval>>();
 
   const client =
     (apiKey: string, apiUrl: string) =>
@@ -350,6 +439,65 @@ export function createProvider(
     return upload;
   };
 
+  const stopKeepingOpen = (id: string) => {
+    clearInterval(beats.get(id));
+    beats.delete(id);
+  };
+
+  /**
+   * Keeps a leased session open until `release`: one keepalive every
+   * `keepaliveMs`, never two at once. A lost one is made up by the next, so
+   * the network, a busy API (429, 5xx) and a slow answer end nothing. The
+   * API's refusal does: the session has ended, or this API has no keepalive.
+   * That is said once, in the run's output, and the keepalives stop.
+   */
+  const keepOpen = (
+    id: string,
+    api: ReturnType<typeof client>,
+    log: (line: string) => void,
+  ) => {
+    const path = `/device/sessions/${encodeURIComponent(id)}/keepalive`;
+    let busy = false;
+    const beat = async () => {
+      if (busy) return;
+      busy = true;
+      // Its own controller, held here until the answer: a slow keepalive
+      // gives way to the next one instead of holding it back.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), deps.keepaliveMs);
+      try {
+        const reply = await api('POST', path, {}, controller.signal, {
+          repeatable: true,
+        });
+        // Released while it was on its way: nothing left to say.
+        if (!beats.has(id)) return;
+        const busyApi =
+          reply.status === 408 || reply.status === 429 || reply.status >= 500;
+        if (reply.status < 300 || busyApi) return;
+        stopKeepingOpen(id);
+        const ended =
+          reply.json?.error === 'LIVE_SESSION_ENDED'
+            ? (reply.json.session as SessionBlock | undefined)
+            : undefined;
+        log(
+          ended
+            ? `session ${id} ended (${ended.release_reason ?? ended.state}) while e2e held it`
+            : failure(`keeping session ${id} open`, reply).message,
+        );
+      } catch {
+        // Not reached, or too slow: the next keepalive asks again.
+      } finally {
+        clearTimeout(timer);
+        busy = false;
+      }
+    };
+
+    const timer = setInterval(() => void beat(), deps.keepaliveMs);
+    // Never what keeps this process running: once it stops, so do these.
+    timer.unref?.();
+    beats.set(id, timer);
+  };
+
   return {
     async acquire(request) {
       // e2e cannot install a build on a DeviceCloud device; the session does.
@@ -360,6 +508,18 @@ export function createProvider(
         );
       }
 
+      // Hosted by DeviceCloud: the runner's device, with the run's build
+      // already on it. No key, no upload, no session.
+      const hosted = hostedLease(request.env);
+      if (hosted) {
+        request.log(`using the device of this DeviceCloud run (${hosted.id})`);
+        return {
+          ...hosted,
+          // As below: the build is installed, so e2e installs nothing.
+          ...(request.appPath ? { installedApp: request.app } : {}),
+        };
+      }
+
       const { apiKey, apiUrl } = connection(options, request.env, request.log);
       const api = client(apiKey, apiUrl);
       const binaryUploadId = await binaryFor(request, apiKey, apiUrl);
@@ -368,6 +528,8 @@ export function createProvider(
         'POST',
         '/device/sessions',
         {
+          // The session runs this exact version: the client works with no other.
+          agentDeviceVersion: request.agentDeviceVersion,
           clientLabel: 'e2e',
           platform: request.platform,
           ...(binaryUploadId ? { binaryUploadId } : {}),
@@ -451,12 +613,17 @@ export function createProvider(
           engine.agentDeviceVersion &&
           engine.agentDeviceVersion !== request.agentDeviceVersion
         ) {
-          // Same wire protocol; said so that a difference can be read off a report.
-          request.log(
-            `the device runs agent-device ${engine.agentDeviceVersion}, this e2e ${request.agentDeviceVersion}`,
+          // The client refuses a daemon of another protocol and misreads one of
+          // another release, so a session on the wrong version is stopped now,
+          // not billed until a test fails. A DeviceCloud API or runner from
+          // before sessions took a version runs its own.
+          throw new Error(
+            `DeviceCloud: session ${session.id} runs agent-device ${engine.agentDeviceVersion}, and this e2e needs ${request.agentDeviceVersion}. The session was stopped.`,
           );
         }
 
+        // Held from here until release: e2e may not drive it for minutes.
+        keepOpen(session.id, api, request.log);
         return {
           daemon: engine.daemon,
           deviceId: engine.deviceId,
@@ -473,6 +640,17 @@ export function createProvider(
     name: 'devicecloud',
 
     async record(lease, context) {
+      // A hosted run has no session page to link to. DeviceCloud records the
+      // device itself and the video is on the result, so the runner turns
+      // e2e's own video off and this is never reached. Should that change,
+      // the attempt fails here and says why, rather than report a link to
+      // nothing.
+      if (isHosted(context.env)) {
+        throw new Error(
+          "DeviceCloud: e2e's own video is not available in a run DeviceCloud hosts. The device is recorded for you: the video is on the test's result.",
+        );
+      }
+
       // The test starts once this returns: from now on is its part.
       const startedAt = new Date(now()).toISOString();
       let page = pages.get(lease.id);
@@ -513,6 +691,10 @@ export function createProvider(
     },
 
     async release(lease, context) {
+      // The runner's device: it is the runner's to tear down.
+      if (isHosted(context.env)) return;
+
+      stopKeepingOpen(lease.id);
       const { apiKey, apiUrl } = connection(options, context.env, context.log);
       const stopped = await client(apiKey, apiUrl)(
         'DELETE',
