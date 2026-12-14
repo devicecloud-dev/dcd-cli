@@ -53,8 +53,16 @@ export function notRetriedFromResponse(response: unknown): NotRetriedTest[] | un
     }));
 }
 
-/** The device a result ran on as one label, e.g. `iPhone 16 18`, if known. */
+/**
+ * The device a result ran on as one label, if known. That's its
+ * `simulator_name` (`iPhone 16 - 18`, `pixel-8-api-34`), the string
+ * `GET /uploads/status` and the API's `notRetried` use for `device`, so
+ * `dcd retry` and `dcd_retry_test` name a test's device the way `dcd status`
+ * and `dcd_get_status` do. A row without one gets the device name and OS
+ * version from its config.
+ */
 export function deviceLabel(row: ResultRow): string | undefined {
+  if (row.simulator_name) return row.simulator_name;
   const device = deviceFromResultRow(row);
   const label = [device?.name, device?.osVersion].filter(Boolean).join(' ');
   return label || undefined;
