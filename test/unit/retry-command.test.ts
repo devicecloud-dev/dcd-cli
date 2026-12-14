@@ -281,10 +281,11 @@ describe('dcd retry', () => {
     });
   });
 
-  it('names the device of each row it retried with --flow, in one branch', async () => {
+  it('names the device of each row it retried with --flow as dcd status does, in one branch', async () => {
     const results = [
-      row(10, 'flows/search.yaml', 'FAILED', onDevice('Pixel 8', '34')),
-      row(11, 'flows/search.yaml', 'FAILED', onDevice('iPhone 16', '18')),
+      row(10, 'flows/search.yaml', 'FAILED', { ...onDevice('pixel-8', '34'), simulator_name: 'pixel-8-api-34' }),
+      row(11, 'flows/search.yaml', 'FAILED', { ...onDevice('iPhone 16', '18'), simulator_name: 'iPhone 16 - 18' }),
+      row(12, 'flows/search.yaml', 'FAILED', onDevice('iPhone 16', '26')),
     ];
     stubFetch((call) =>
       call.method === 'GET'
@@ -295,9 +296,12 @@ describe('dcd retry', () => {
     const { exit, out } = await run({ flow: 'search', 'upload-id': UPLOAD });
 
     expect(exit).to.equal(0);
-    expect(out).to.include('Retried 2 tests');
-    expect(out).to.match(/flows\/search\.yaml · Pixel 8 34\s+new result 110/);
-    expect(out).to.match(/flows\/search\.yaml · iPhone 16 18\s+new result 111/);
+    expect(out).to.include('Retried 3 tests');
+    // simulator_name, the device GET /uploads/status gives the same test.
+    expect(out).to.match(/flows\/search\.yaml · pixel-8-api-34\s+new result 110/);
+    expect(out).to.match(/flows\/search\.yaml · iPhone 16 - 18\s+new result 111/);
+    // A row without one falls back to the device name and OS version.
+    expect(out).to.match(/flows\/search\.yaml · iPhone 16 26\s+new result 112/);
     expect(out.match(/⎿/g)).to.have.length(1);
   });
 
