@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.18.1](https://github.com/devicecloud-dev/dcd-cli/compare/v5.18.0...v5.18.1) (2026-12-15)
+
+
+### Dependencies
+
+* bump the minor-and-patch group with 10 updates ([#403](https://github.com/devicecloud-dev/dcd-cli/issues/403)) ([dc30db4](https://github.com/devicecloud-dev/dcd-cli/commit/dc30db476448c9821de22fdaedefd7482c91f547))
+
 ## [5.18.0](https://github.com/devicecloud-dev/dcd-cli/compare/v5.17.0...v5.18.0) (2026-12-14)
 
 
