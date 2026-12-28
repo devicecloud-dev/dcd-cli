@@ -35,8 +35,8 @@ importers:
         specifier: ^1.15.0
         version: 1.17.0
       plist:
-        specifier: ^5.0.0
-        version: 5.2.2
+        specifier: ^6.0.2
+        version: 6.0.2
       tar:
         specifier: ^8.0.5
         version: 8.1.9
@@ -1040,8 +1040,8 @@ packages:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
     engines: {node: '>=16.20.0'}
 
-  plist@5.2.2:
-    resolution: {integrity: sha512-RbXXDtOw7DlOUi2yDP0b9TBF67AV1LHDp6uR6hCLxJ08WI4TKCt7PqcFNKtOWNG9t3la1CEZ6cn0GMcnYXFBaA==}
+  plist@6.0.2:
+    resolution: {integrity: sha512-aKZHkFibXSf4PM8QD33bb9yTkGGnQR90J1qxpnBwENJDrBH0AuD7S0BUk97Dwxles9V8El94exx0mG4pRxCxmA==}
     engines: {node: '>=18'}
 
   prelude-ls@1.2.1:
@@ -2187,7 +2187,7 @@ snapshots:
 
   pkce-challenge@5.0.2: {}
 
-  plist@5.2.2:
+  plist@6.0.2:
     dependencies:
       '@xmldom/xmldom': 0.9.12
       xmlbuilder: 15.1.1
